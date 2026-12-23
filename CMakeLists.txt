@@ -1,0 +1,25 @@
+set(ordo_project_options)
+if(TARGET MergeSource::Options)
+    set(ordo_project_options MergeSource::Options)
+endif()
+
+add_library(ordo SHARED src/o_order.c)
+add_library(Ordo::Ordo ALIAS ordo)
+
+target_include_directories(ordo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ordo
+    PRIVATE ${ordo_project_options}
+    PUBLIC Nexus::Nexus
+)
+
+if(BUILD_TESTING)
+    add_executable(ordo_order_tests tests/o_order_tests.c)
+    target_link_libraries(ordo_order_tests PRIVATE ${ordo_project_options} Ordo::Ordo)
+    add_test(NAME ordo_order_tests COMMAND ordo_order_tests)
+    set_tests_properties(ordo_order_tests PROPERTIES TIMEOUT 120)
+
+    add_executable(ordo_load_order_example examples/o_load_order.c)
+    target_link_libraries(ordo_load_order_example PRIVATE ${ordo_project_options} Ordo::Ordo)
+    add_test(NAME ordo_load_order_example COMMAND ordo_load_order_example)
+    set_tests_properties(ordo_load_order_example PROPERTIES PASS_REGULAR_EXPRESSION "storage\ncharts\nledger")
+endif()

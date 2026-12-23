@@ -1,1 +1,62 @@
-# ordo
+# Ordo
+
+Ordo orders graphs. You give it numbered nodes and the edges between them; it returns one deterministic order and says why
+each other node was left out. What a node means stays with you.
+
+```c
+const uint32   priorities[3] = {0U, 0U, 0U};
+const OrdoEdge edges[2]      = {{2U, 0U, OEK_REQUIRES, 0U},  /* 0 needs 2 */
+                                {1U, 0U, OEK_PREFERS, 0U}};  /* 0 after 1, if possible */
+OrdoGraph      graph;
+OrdoOrder      order;
+
+graph.node_count = 3U;
+graph.priorities = priorities;
+graph.edge_count = 2U;
+graph.edges      = edges;
+
+order = ordo_order_compute(&arena, &graph, NULL); /* order.nodes: 1, 2, 0 */
+```
+
+- An edge **requires** (comes after, is blocked with it, makes it needed), **orders** (always after, can form a cycle) or
+  **prefers** (after if possible, dropped when it would close a cycle).
+- Among ready nodes the higher priority goes first, then the lower number.
+- Everything not on or behind a cycle is still ordered. Each tangle is reported with all its members and one real cycle.
+- Nodes may be marked unavailable or unwanted. Every left-out node has a state, and a blocked one also the node to blame.
+- Results live in the Nexus arena you pass. There is no runtime, logging or global state.
+- Each preferred edge costs one search of the graph, so very many of them on a large graph are slow.
+
+See [`ordo.h`](./ordo.h) for the interface and its exact rules, [`GLOSSARY.md`](./GLOSSARY.md) for the terms and
+[`examples/`](./examples) for a complete program.
+
+## Dependencies and build
+
+On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
+Other Linux systems need C and C++ compilers, CMake 3.20+, Git and OpenSSL 3
+development files. Ordo depends on Nexus only. Nexus fetches stb, xxHash, BLAKE3
+and Argon2 during configuration.
+
+Start in a new directory containing this checkout named `ordo`.
+Clone Nexus beside it.
+
+```sh
+git clone --branch public https://github.com/LordMartron94/MergeSource-Nexus.git nexus
+```
+
+Save this as `CMakeLists.txt` in the same parent directory.
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(BuildOrdo LANGUAGES C)
+include(CTest)
+add_subdirectory(nexus)
+add_subdirectory(ordo)
+```
+
+Build and test from that parent directory.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+```

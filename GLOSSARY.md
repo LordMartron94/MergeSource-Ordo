@@ -1,0 +1,47 @@
+# Ordo
+
+Ordo puts the numbered nodes of a caller's graph into an order, and says why each other node was left out.
+
+## Language
+
+**Node**:
+One thing to be ordered, known to Ordo only by its number. Its meaning stays with the caller.
+_Avoid_: Vertex, task, pass
+
+**Edge**:
+A statement that one **Node** comes before another. It requires, orders or prefers.
+_Avoid_: Dependency (which only fits a requires edge)
+
+**Requires edge**:
+An **Edge** whose later **Node** needs the earlier one: it is **Blocked** with it and makes it **Needed**.
+
+**Orders edge**:
+An **Edge** that always holds between ordered **Nodes**, so it can close a **Cycle**. It neither blocks nor needs.
+
+**Preferred edge**:
+An **Edge** kept if possible and **Dropped** when it would close a cycle.
+_Avoid_: Optional dependency, soft edge
+
+**Dropped**:
+Said of a **Preferred edge** that would have closed a cycle.
+
+**Priority**:
+A number by which the higher goes first: among ready **Nodes**, or among **Preferred edges** being tried.
+
+**Needed**:
+Said of a **Node** that is wanted, or that a needed **Node** requires, directly or not.
+
+**Unavailable**:
+Said of a **Node** the caller marks as unable to run.
+
+**Tangle**:
+A largest set of **Nodes** that lead to one another over requires and orders **Edges**.
+
+**Cycle**:
+One closed path through a **Tangle**. Each **Tangle** is reported with one.
+
+**Blocked**:
+Said of a **Node** that requires, directly or not, an **Unavailable** **Node** or one in a **Tangle**.
+
+**Cause**:
+The **Unavailable** or tangled **Node** that a left-out **Node** is blamed on.
