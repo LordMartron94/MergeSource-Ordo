@@ -4,26 +4,7 @@
 
 #include "../ordo.h"
 
-static int o_test_failures = 0;
-
-static void o_test_failure_report(const char *file, int line, const char *condition) {
-  NexusError *error;
-
-  error = nexus_stdio_stderr_write_formatted("%s:%d: %s\n", file, line, condition);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-
-  o_test_failures++;
-}
-
-#define O_TEST_REQUIRE(condition)                                                                                                                    \
-  do {                                                                                                                                               \
-    if (!(condition)) {                                                                                                                              \
-      o_test_failure_report(__FILE__, __LINE__, #condition);                                                                                         \
-    }                                                                                                                                                \
-  } while (0)
+#include "./o_test.h"
 
 static void o_test_required_traits_reject(NexusDataArena *arena) {
   OrdoCandidate    candidates[3] = {0};

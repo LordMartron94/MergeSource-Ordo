@@ -38,21 +38,20 @@ extern void o_reach_spread(NexusDataArena *scratch, const OrdoGraph *graph, bool
 /* -------------------------------------------------------------------------- */
 
 #define O_VARIABLE_NONE 0xFFFFFFFFU
-#define O_LITERAL_NONE  0xFFFFFFFFU
 
 /*
 Summary: a clause-learning search over variables 0..variable_count-1.
 Description:
-  A literal is 2 * variable, plus 1 when it says the variable is false. The search picks the variables of recent dead
-  ends first and gives each the value it last had, false at the start, lower numbers last. What it finds depends
-  only on the calls made, so a caller gets an exact preference by asking for one literal at a time.
+  A literal is 2 * variable, plus 1 when it says the variable is false. A run first decides the literals of its order,
+  in that order. Then it picks the variables of recent dead ends first and gives each the value it last had, false at
+  the start, lower numbers last. What it finds depends only on the calls made.
 */
 typedef struct OSearch OSearch;
 
 typedef enum OSearchResult {
-  OSR_FOUND,   /* every variable has a value, the assumption is true and no clause is broken */
-  OSR_REFUSED, /* no model has the assumption true; without one, the clauses cannot all hold */
-  OSR_LIMIT    /* the step limit was reached */
+  OSR_FOUND,   /* every variable has a value and no clause is broken */
+  OSR_REFUSED, /* no model has order[0] true; with no order, the clauses cannot all hold */
+  OSR_LIMIT    /* it gave up: the step limit, or too much work for a run with an order */
 } OSearchResult;
 
 extern OSearch *o_search_create(NexusDataArena *arena, uint32 variable_count);
@@ -64,12 +63,14 @@ extern void o_search_destroy(OSearch *search);
 extern void o_search_clause_add(OSearch *search, const uint32 *literals, uint32 count);
 
 /*
-Summary: searches for a model with the assumption true.
+Summary: searches for the model that comes first in the order's preference.
 Description:
-  assumption may be O_LITERAL_NONE. It binds this run only. A step is one conflict; step_limit counts them over all
-  runs of this search.
+  The model found has order[0] true if any model does, then order[1] true if that can go with it, and so on down the
+  order. A variable may be in the order more than once; its first literal counts. A step is one conflict; step_limit
+  counts them over all runs of this search. A run with more than one literal in its order also gives up when its dead
+  ends make it redo too much of the problem. order may be NULL when order_count is 0.
 */
-extern OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit);
+extern OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large order_count, uint64 step_limit);
 
 /* 1 true, -1 false, 0 without a value. After OSR_FOUND every variable has one. */
 extern int32 o_search_value_get(const OSearch *search, uint32 literal);

@@ -336,8 +336,11 @@ extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean
 /* Given to ordo_conflict_compute in place of a wish number: explain why the problem is impossible. */
 #define ORDO_INDEX_NONE 0xFFFFFFFFU
 
-/* Search steps used when step_limit is 0. Provisional. */
-#define ORDO_STEP_LIMIT_DEFAULT 100000U
+/*
+Search steps used when step_limit is 0. Problems shaped like package sets took under 400 at up to 50000 items; a hard
+problem of 4000 items gives up after some seconds at the most.
+*/
+#define ORDO_STEP_LIMIT_DEFAULT 10000U
 
 /* Summary: some items. An item is a number below the problem's item_count. Ownership: borrowed and only read. */
 typedef struct OrdoItems {
@@ -438,8 +441,10 @@ Errors:
   constraint number out of range and more than 2^30 items, extra variables of the encoding and wished
   constraints together are programmer errors (assert). There are no error codes.
 Thread-safety: callers synchronize access to the arena; problems may be shared between threads.
-Complexity: exponential in the worst case; step_limit bounds that part. Besides it, each wish and item that the
-  selection at hand does not already meet costs one pass over the problem. What is learned is thinned as it grows.
+Complexity: exponential in the worst case; step_limit bounds that part. What is left after the dead ends is a few
+  passes over the problem for one shaped like a package set. A problem with too many dead ends for that costs, besides
+  its steps, one pass for each wish and item that the selection at hand does not already meet. What is learned is
+  thinned as it grows.
 */
 extern OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *problem, uint64 step_limit);
 

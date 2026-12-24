@@ -18,6 +18,8 @@ typedef struct OClause {
 #define O_SEARCH_LEARNED_STEP     1000U
 /* A learned clause this short is never dropped. */
 #define O_SEARCH_SHORT_CLAUSE 8U
+/* A run with a longer order gives up once it has assigned this many values per variable: its dead ends cost too much. */
+#define O_SEARCH_ORDER_PASSES 16U
 
 struct OSearch {
   NexusDataArena *arena;
@@ -31,6 +33,7 @@ struct OSearch {
   uint32         *levels;       /* one per variable with a value: how many decisions it depends on */
   uint32         *trail;        /* the true literals, oldest first */
   uint32         *level_starts; /* one per level: where its decision is in the trail */
+  uint_large     *order_starts; /* one per level: how far the run's order had got at its decision */
   uint32         *older;        /* one per variable: the next in the decision queue, towards its end */
   uint32         *newer;        /* one per variable: the next in the decision queue, towards its front */
   uint64         *stamps;       /* one per variable: when it was last put at the front */
@@ -38,7 +41,10 @@ struct OSearch {
   uint32         *buffer;       /* the clause being built */
   boolean        *seen;         /* one per variable, clear between uses */
 
+  uint_large ordered; /* every variable of the run's order before this one has a value */
+
   uint64  steps;
+  uint64  assignments; /* values given, over all runs */
   uint32  variable_count;
   uint32  trail_count;
   uint32  propagated; /* trail literals whose consequences have been followed */
@@ -69,6 +75,7 @@ OSearch *o_search_create(NexusDataArena *arena, uint32 variable_count) {
   search->levels         = (uint32 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint32));
   search->trail          = (uint32 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint32));
   search->level_starts   = (uint32 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint32));
+  search->order_starts   = (uint_large *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint_large));
   search->older          = (uint32 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint32));
   search->newer          = (uint32 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint32));
   search->stamps         = (uint64 *)nexus_data_arena_allocate(arena, count * NEXUS_SIZEOF(uint64));
@@ -123,6 +130,7 @@ static void o_search_assign(OSearch *search, uint32 literal, OClause *reason) {
   search->levels[variable]             = search->level;
   search->reasons[variable]            = reason;
   search->trail[search->trail_count++] = literal;
+  search->assignments++;
 }
 
 /* Summary: stores a clause of two or more literals and watches the first two. */
@@ -314,6 +322,8 @@ static void o_search_backtrack(OSearch *search, uint32 level) {
     return;
   }
 
+  search->ordered = search->order_starts[level + 1U];
+
   for (; search->trail_count > search->level_starts[level + 1U];) {
     const uint32 variable = search->trail[--search->trail_count] >> 1U;
 
@@ -477,8 +487,12 @@ void o_search_unit_add(OSearch *search, uint32 literal) {
   (void)conflict;
 }
 
-OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit) {
+OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large order_count, uint64 step_limit) {
+  uint64 last_assignment;
+
   o_search_backtrack(search, 0U);
+  search->ordered = 0U;
+  last_assignment = order_count > 1U ? search->assignments + ((uint64)O_SEARCH_ORDER_PASSES * search->variable_count) : ~(uint64)0U;
 
   if (search->impossible) {
     return OSR_REFUSED;
@@ -486,7 +500,7 @@ OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit
 
   for (;;) {
     OClause *conflict = o_search_propagate(search);
-    uint32   literal  = assumption;
+    uint32   literal;
 
     if (conflict != NULL) {
       if (search->level == 0U) {
@@ -495,7 +509,7 @@ OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit
         return OSR_REFUSED;
       }
 
-      if (search->steps >= step_limit) {
+      if (search->steps >= step_limit || search->assignments > last_assignment) {
         return OSR_LIMIT;
       }
 
@@ -522,12 +536,17 @@ OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit
       continue;
     }
 
-    /* The assumption is the first decision, so it can only be false when that holds in every model. */
-    if (literal != O_LITERAL_NONE && o_search_value_get(search, literal) < 0) {
+    /* Nothing is decided before order[0], so it can only be false when that holds in every model. */
+    if (order_count > 0U && o_search_value_get(search, order[0]) < 0) {
       return OSR_REFUSED;
     }
 
-    if (literal == O_LITERAL_NONE || o_search_value_get(search, literal) > 0) {
+    for (; search->ordered < order_count && search->values[order[search->ordered] >> 1U] != 0; search->ordered++) {
+    }
+
+    if (search->ordered < order_count) {
+      literal = order[search->ordered];
+    } else {
       for (; search->cursor != O_VARIABLE_NONE && search->values[search->cursor] != 0; search->cursor = search->older[search->cursor]) {
       }
 
@@ -540,6 +559,7 @@ OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit
 
     search->level++;
     search->level_starts[search->level] = search->trail_count;
+    search->order_starts[search->level] = search->ordered;
     o_search_assign(search, literal, NULL);
   }
 }

@@ -48,7 +48,7 @@ static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *
     }
   }
 
-  result = o_search_run(search, O_LITERAL_NONE, step_limit - *steps);
+  result = o_search_run(search, NULL, 0U, step_limit - *steps);
   *steps += o_search_steps_get(search);
 
   o_search_destroy(search);

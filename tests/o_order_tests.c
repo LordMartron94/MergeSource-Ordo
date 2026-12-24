@@ -4,26 +4,7 @@
 
 #include "../ordo.h"
 
-static int o_test_failures = 0;
-
-static void o_test_failure_report(const char *file, int line, const char *condition) {
-  NexusError *error;
-
-  error = nexus_stdio_stderr_write_formatted("%s:%d: %s\n", file, line, condition);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-
-  o_test_failures++;
-}
-
-#define O_TEST_REQUIRE(condition)                                                                                                                    \
-  do {                                                                                                                                               \
-    if (!(condition)) {                                                                                                                              \
-      o_test_failure_report(__FILE__, __LINE__, #condition);                                                                                         \
-    }                                                                                                                                                \
-  } while (0)
+#include "./o_test.h"
 
 /* The expected values are written out, so a mismatch names the first position that differs. */
 static void o_test_nodes_require(const uint32 *actual, const uint32 *expected, uint32 count, int line) {
@@ -433,19 +414,6 @@ typedef struct OTestCase {
   boolean  wanted[O_TEST_NODE_CAPACITY];
   OrdoEdge edges[O_TEST_EDGE_CAPACITY];
 } OTestCase;
-
-static uint32 o_test_random(NexusRandomGenerator *generator, uint32 bound) {
-  NexusError *error;
-  uint32      value = 0U;
-
-  error = nexus_random_generator_uint32_bounded_get(generator, bound, &value);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-
-  return value;
-}
 
 /* Few priority values, so that ties are common. Edge kinds lean towards requires and prefers. */
 static void o_test_case_generate(NexusRandomGenerator *generator, OTestCase *test) {

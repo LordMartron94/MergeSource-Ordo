@@ -4,26 +4,7 @@
 
 #include "../ordo.h"
 
-static int o_test_failures = 0;
-
-static void o_test_failure_report(const char *file, int line, const char *condition) {
-  NexusError *error;
-
-  error = nexus_stdio_stderr_write_formatted("%s:%d: %s\n", file, line, condition);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-
-  o_test_failures++;
-}
-
-#define O_TEST_REQUIRE(condition)                                                                                                                    \
-  do {                                                                                                                                               \
-    if (!(condition)) {                                                                                                                              \
-      o_test_failure_report(__FILE__, __LINE__, #condition);                                                                                         \
-    }                                                                                                                                                \
-  } while (0)
+#include "./o_test.h"
 
 /* expected holds one '1' or '0' per item. */
 static void o_test_chosen_require(const OrdoSolution *solution, const char *expected, int line) {
@@ -275,6 +256,50 @@ static void o_test_large_at_most_one(NexusDataArena *arena) {
   O_TEST_REQUIRE(solution.chosen[3] && solution.chosen[39] && !solution.chosen[7]);
 }
 
+/*
+A problem the size of a large package set, two versions of each package and the old one wished away: every wish needs
+the search to change its first answer. A search for each on its own would not finish in the test's time.
+*/
+static void o_test_many_unmet_wishes(NexusDataArena *arena) {
+  const uint32    package_count = 50000U;
+  uint32         *items         = (uint32 *)nexus_data_arena_allocate(arena, 2U * (uint_large)package_count * NEXUS_SIZEOF(uint32));
+  OrdoConstraint *constraints   = (OrdoConstraint *)nexus_data_arena_allocate(arena, (uint_large)package_count * NEXUS_SIZEOF(OrdoConstraint));
+  OrdoWish       *wishes        = (OrdoWish *)nexus_data_arena_allocate(arena, (uint_large)package_count * NEXUS_SIZEOF(OrdoWish));
+  OrdoProblem     problem;
+  OrdoSolution    solution;
+  uint32          granted = 0U;
+  uint32          newest  = 0U;
+  uint32          i;
+
+  for (i = 0U; i < package_count; i++) {
+    items[2U * (uint_large)i]        = 2U * i;
+    items[(2U * (uint_large)i) + 1U] = (2U * i) + 1U;
+    constraints[i].kind              = OCK_IMPLIES;
+    constraints[i].when              = NULL;
+    constraints[i].when_count        = 0U;
+    constraints[i].any.items         = &items[2U * (uint_large)i];
+    constraints[i].any.count         = 2U;
+    wishes[i].kind                   = OWK_UNCHOSEN;
+    wishes[i].index                  = 2U * i;
+  }
+
+  problem.item_count       = 2U * package_count;
+  problem.constraint_count = package_count;
+  problem.constraints      = constraints;
+  problem.wish_count       = package_count;
+  problem.wishes           = wishes;
+
+  solution = ordo_solution_compute(arena, &problem, 0U);
+  O_TEST_REQUIRE(solution.status == OSS_SOLVED && solution.steps == 0U);
+
+  for (i = 0U; solution.status == OSS_SOLVED && i < package_count; i++) {
+    granted += solution.wish_states[i] == OWS_GRANTED ? 1U : 0U;
+    newest += !solution.chosen[2U * (uint_large)i] && solution.chosen[(2U * (uint_large)i) + 1U] ? 1U : 0U;
+  }
+
+  O_TEST_REQUIRE(granted == package_count && newest == package_count);
+}
+
 static void o_test_list_require(const uint32 *list, uint32 count, const char *expected, int line) {
   uint32 i;
 
@@ -439,19 +464,6 @@ typedef struct OTestProblem {
   uint32         any_items[O_TEST_DENSE_COUNT][O_TEST_SET_CAPACITY + 1U];
   OrdoWish       wishes[O_TEST_WISH_CAPACITY];
 } OTestProblem;
-
-static uint32 o_test_random(NexusRandomGenerator *generator, uint32 bound) {
-  NexusError *error;
-  uint32      value = 0U;
-
-  error = nexus_random_generator_uint32_bounded_get(generator, bound, &value);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-
-  return value;
-}
 
 static void o_test_items_generate(NexusRandomGenerator *generator, uint32 item_count, uint32 *items, uint32 count) {
   uint32 i;
@@ -831,8 +843,11 @@ static void o_test_impossible_and_gave_up(NexusDataArena *arena) {
   problem.wish_count       = 0U;
   problem.wishes           = NULL;
 
+  solution = ordo_solution_compute(arena, &problem, 100000U);
+  O_TEST_REQUIRE(solution.status == OSS_IMPOSSIBLE && solution.steps > ORDO_STEP_LIMIT_DEFAULT);
+
   solution = ordo_solution_compute(arena, &problem, 0U);
-  O_TEST_REQUIRE(solution.status == OSS_IMPOSSIBLE && solution.steps > 5000U);
+  O_TEST_REQUIRE(solution.status == OSS_GAVE_UP && solution.steps == ORDO_STEP_LIMIT_DEFAULT);
 
   solution = ordo_solution_compute(arena, &problem, 100U);
   O_TEST_REQUIRE(solution.status == OSS_GAVE_UP && solution.steps == 100U);
@@ -939,6 +954,7 @@ int main(void) {
   o_test_wishes_and_breakable_constraints(&arena);
   o_test_version_preference(&arena);
   o_test_large_at_most_one(&arena);
+  o_test_many_unmet_wishes(&arena);
   o_test_impossible_and_gave_up(&arena);
   o_test_conflict_of_impossible(&arena);
   o_test_conflict_of_refused_wish(&arena);

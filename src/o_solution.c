@@ -64,6 +64,61 @@ static void o_solution_chosen_read(const OSearch *search, uint32 item_count, boo
   }
 }
 
+/*
+Summary: searches for every preference from first on at once, deciding them in rank order.
+Description:
+  The first model found that way is the best one, so it settles them all in one go. The search is one of its own: if it
+  gives up, what it learned on the way is dropped and the caller's search is as before.
+Params:
+  search     the caller's search; the preferences before first that it holds for good are held here too
+  preferred  one literal per preference, highest rank first
+  steps      out: the steps used here
+Returns: OSR_FOUND, with chosen read from the model, or OSR_LIMIT or OSR_REFUSED, with chosen untouched.
+*/
+static OSearchResult o_solution_rest_search(const OrdoProblem *problem, const OSearch *search, const uint32 *preferred, uint_large preference_count,
+                                            uint_large first, uint64 step_limit, uint64 *steps, boolean *chosen) {
+  NexusDataArena scratch;
+  OSearchResult  result;
+  OSearch       *rest;
+  uint32        *selectors; /* one per constraint */
+  uint_large     preference;
+  uint32         c;
+  uint32         w;
+
+  nexus_data_arena_initialize(&scratch);
+  selectors = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)problem->constraint_count * NEXUS_SIZEOF(uint32));
+
+  for (c = 0U; c < problem->constraint_count; c++) {
+    selectors[c] = O_VARIABLE_NONE;
+  }
+
+  for (w = 0U; w < problem->wish_count; w++) {
+    if (problem->wishes[w].kind == OWK_CONSTRAINT) {
+      selectors[problem->wishes[w].index] = O_SELECTOR_WANTED;
+    }
+  }
+
+  rest = o_problem_search_create(&scratch, problem, selectors);
+
+  for (preference = 0U; preference < first; preference++) {
+    if (o_search_root_value_get(search, preferred[preference]) > 0) {
+      o_search_clause_add(rest, &preferred[preference], 1U);
+    }
+  }
+
+  result = o_search_run(rest, &preferred[first], preference_count - first, step_limit);
+  *steps = o_search_steps_get(rest);
+
+  if (result == OSR_FOUND) {
+    o_solution_chosen_read(rest, problem->item_count, chosen);
+  }
+
+  o_search_destroy(rest);
+  nexus_data_arena_release(&scratch);
+
+  return result;
+}
+
 OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *problem, uint64 step_limit) {
   NexusDataArena scratch;
   OrdoSolution   solution;
@@ -71,8 +126,11 @@ OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *pro
   OSearchResult  result;
   OSearch       *search;
   boolean       *chosen;
-  uint32        *selectors; /* one per constraint */
+  boolean        all_at_once = TRUE; /* not yet tried */
+  uint32        *selectors;          /* one per constraint */
+  uint32        *preferred;          /* one literal per preference, highest rank first */
   uint64         limit;
+  uint64         rest_steps = 0U; /* used by the search for all that is left */
   uint_large     preference_count;
   uint_large     preference;
   uint32         c;
@@ -106,7 +164,7 @@ OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *pro
   search = o_problem_search_create(&scratch, problem, selectors);
 
   /* Any valid selection first, every breakable constraint relaxed. */
-  result = o_search_run(search, O_LITERAL_NONE, limit);
+  result = o_search_run(search, NULL, 0U, limit);
 
   if (result != OSR_FOUND) {
     solution.status = result == OSR_LIMIT ? OSS_GAVE_UP : OSS_IMPOSSIBLE;
@@ -127,39 +185,56 @@ OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *pro
 
   solution.status = OSS_SOLVED;
 
-  /*
-  The preferences in rank order: the wishes, then every item left out, highest number first. Each is kept for good when
-  it can hold with those before it. chosen always meets all that were kept, so one it meets already needs no search.
-  */
+  /* The preferences in rank order: the wishes, then every item left out, highest number first. */
   preference_count = (uint_large)problem->wish_count + problem->item_count;
+  preferred        = (uint32 *)nexus_data_arena_allocate(&scratch, preference_count * NEXUS_SIZEOF(uint32));
 
+  for (i = 0U; i < problem->wish_count; i++) {
+    const OrdoWish *wish = &problem->wishes[i];
+
+    preferred[i] = wish->kind == OWK_CONSTRAINT ? 2U * selectors[wish->index] : o_wish_item_literal(wish);
+  }
+
+  for (i = 0U; i < problem->item_count; i++) {
+    preferred[preference_count - 1U - i] = (2U * i) + 1U;
+  }
+
+  /*
+  Each preference is kept for good when it can hold with those before it. chosen always meets all that were kept, so
+  one it meets already needs no search. The first that needs one has all that are left searched for at once, which
+  settles them in one go: deciding in rank order, the first model found is the best. Package sets need a pass or two
+  over the problem for that. Where the search gives up, or takes more than half of the steps left, they are searched
+  for one at a time instead, which costs a pass each but keeps the highest settled when the limit is hit.
+  */
   for (preference = 0U; preference < preference_count;) {
     const boolean is_wish = preference < problem->wish_count ? TRUE : FALSE;
-    const uint32  item    = is_wish ? 0U : (uint32)(preference_count - 1U - preference);
+    const uint32  literal = preferred[preference];
+    const boolean holds   = is_wish ? o_solution_wish_holds(problem, &problem->wishes[preference], chosen) : (boolean)!chosen[literal >> 1U];
+    const int32   value   = o_search_root_value_get(search, literal);
     OrdoWishState state;
-    uint32        literal;
-    boolean       holds;
-    int32         value;
-
-    if (!is_wish) {
-      literal = (2U * item) + 1U;
-      holds   = chosen[item] ? FALSE : TRUE;
-    } else {
-      const OrdoWish *wish = &problem->wishes[preference];
-
-      literal = wish->kind == OWK_CONSTRAINT ? 2U * selectors[wish->index] : o_wish_item_literal(wish);
-      holds   = o_solution_wish_holds(problem, wish, chosen);
-    }
-
-    value = o_search_root_value_get(search, literal);
 
     if (value < 0) {
       state = OWS_REFUSED;
     } else if (value > 0 || holds) {
       o_search_unit_add(search, literal);
       state = OWS_GRANTED;
+    } else if (all_at_once) {
+      const uint64 half = (limit - o_search_steps_get(search)) / 2U;
+
+      all_at_once = FALSE;
+      result      = o_solution_rest_search(problem, search, preferred, preference_count, preference, half, &rest_steps, chosen);
+
+      if (result != OSR_FOUND) {
+        continue;
+      }
+
+      for (i = (uint32)preference; i < problem->wish_count; i++) {
+        states[i] = o_solution_wish_holds(problem, &problem->wishes[i], chosen) ? OWS_GRANTED : OWS_REFUSED;
+      }
+
+      break;
     } else {
-      result = o_search_run(search, literal, limit);
+      result = o_search_run(search, &preferred[preference], 1U, limit - rest_steps);
 
       if (result == OSR_LIMIT) {
         solution.status = OSS_UNFINISHED;
@@ -183,7 +258,7 @@ OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *pro
 
   solution.chosen      = chosen;
   solution.wish_states = states;
-  solution.steps       = o_search_steps_get(search);
+  solution.steps       = o_search_steps_get(search) + rest_steps;
   o_search_destroy(search);
   nexus_data_arena_release(&scratch);
 
