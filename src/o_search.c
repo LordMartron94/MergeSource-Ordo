@@ -36,28 +36,33 @@ struct OSearch {
   OClause        *latest;        /* the learned clauses, newest first */
   uint32          learned_count;
   uint32          learned_capacity;
-  OClause       **watches;      /* one per literal: the clauses watching it */
-  OClause       **reasons;      /* one per variable: the clause that implied it, NULL for decisions and units */
-  int32          *values;       /* one per variable: 1, -1 or 0 */
-  uint32         *levels;       /* one per variable with a value: how many decisions it depends on */
-  uint32         *trail;        /* the true literals, oldest first */
-  uint32         *level_starts; /* one per level: where its decision is in the trail */
-  uint_large     *order_starts; /* one per level: how far the run's order had got at its decision */
-  uint32         *older;        /* one per variable: the next in the decision queue, towards its end */
-  uint32         *newer;        /* one per variable: the next in the decision queue, towards its front */
-  uint64         *stamps;       /* one per variable: when it was last put at the front */
-  boolean        *phases;       /* one per variable: the value it last had */
-  uint32         *buffer;       /* the clause being built */
-  boolean        *seen;         /* one per variable, clear between uses */
+
+  OClause   **watches;      /* one per literal: the clauses watching it */
+  OClause   **reasons;      /* one per variable: the clause that implied it, NULL for decisions and units */
+  int32      *values;       /* one per variable: 1, -1 or 0 */
+  uint32     *levels;       /* one per variable with a value: how many decisions it depends on */
+  uint32     *trail;        /* the true literals, oldest first */
+  uint32     *level_starts; /* one per level: where its decision is in the trail */
+  uint_large *order_starts; /* one per level: how far the run's order had got at its decision */
+
+  uint32  *older;  /* one per variable: the next in the decision queue, towards its end */
+  uint32  *newer;  /* one per variable: the next in the decision queue, towards its front */
+  uint64  *stamps; /* one per variable: when it was last put at the front */
+  boolean *phases; /* one per variable: the value it last had */
+
+  uint32  *buffer; /* the clause being built */
+  boolean *seen;   /* one per variable, clear between uses */
 
   uint_large ordered; /* every variable of the run's order before this one has a value */
 
-  uint64  steps;
-  uint64  assignments; /* values given, over all runs */
-  uint32  variable_count;
-  uint32  trail_count;
-  uint32  propagated; /* trail literals whose consequences have been followed */
-  uint32  level;
+  uint64 steps;
+  uint64 assignments; /* values given, over all runs */
+
+  uint32 variable_count;
+  uint32 trail_count;
+  uint32 propagated; /* trail literals whose consequences have been followed */
+  uint32 level;
+
   uint32  front;  /* the queue's front */
   uint32  cursor; /* every variable in front of it has a value */
   uint64  clock;
@@ -197,8 +202,14 @@ static void o_search_learned_thin(OSearch *search) {
   for (i = 0U; i < 2U * search->variable_count; i++) {
     OClause **link = &search->watches[i];
 
-    for (; *link != NULL;) {
-      const uint32 watch = ((const uint32 *)(*link + 1))[0] == i ? 0U : 1U;
+    for (;;) {
+      uint32 watch;
+
+      if (*link == NULL) {
+        break;
+      }
+
+      watch = ((const uint32 *)(*link + 1))[0] == i ? 0U : 1U;
 
       if ((*link)->learned) {
         *link = (*link)->next[watch];
@@ -278,17 +289,33 @@ void o_search_clause_add(OSearch *search, const uint32 *literals, uint32 count) 
 
 /* Summary: follows the queued literals. Returns a clause with every literal false, or NULL. */
 static OClause *o_search_propagate(OSearch *search) {
-  for (; search->propagated < search->trail_count;) {
-    const uint32 falsified = search->trail[search->propagated++] ^ 1U;
-    OClause    **link      = &search->watches[falsified];
+  for (;;) {
+    uint32    falsified;
+    OClause **link;
 
-    for (; *link != NULL;) {
-      OClause     *clause   = *link;
-      uint32      *literals = (uint32 *)(clause + 1);
-      const uint32 watch    = literals[0] == falsified ? 0U : 1U;
-      const uint32 other    = literals[1U - watch];
-      uint32       step;
-      uint32       k;
+    if (search->propagated >= search->trail_count) {
+      break;
+    }
+
+    falsified = search->trail[search->propagated++] ^ 1U;
+    link      = &search->watches[falsified];
+
+    for (;;) {
+      OClause *clause;
+      uint32  *literals;
+      uint32   watch;
+      uint32   other;
+      uint32   step;
+      uint32   k;
+
+      if (*link == NULL) {
+        break;
+      }
+
+      clause   = *link;
+      literals = (uint32 *)(clause + 1);
+      watch    = literals[0] == falsified ? 0U : 1U;
+      other    = literals[1U - watch];
 
       if (o_search_value_get(search, other) > 0) {
         link = &clause->next[watch];
@@ -333,8 +360,14 @@ static void o_search_backtrack(OSearch *search, uint32 level) {
 
   search->ordered = search->order_starts[level + 1U];
 
-  for (; search->trail_count > search->level_starts[level + 1U];) {
-    const uint32 variable = search->trail[--search->trail_count] >> 1U;
+  for (;;) {
+    uint32 variable;
+
+    if (search->trail_count <= search->level_starts[level + 1U]) {
+      break;
+    }
+
+    variable = search->trail[--search->trail_count] >> 1U;
 
     search->phases[variable] = search->values[variable] > 0 ? TRUE : FALSE;
     search->values[variable] = 0;
@@ -392,22 +425,24 @@ static void o_search_learn(OSearch *search, OClause *conflict) {
   uint32   open    = 0U;
   uint32   count   = 1U; /* buffer[0] is kept for the literal of the conflict's level */
   uint32   highest = 0U;
-  uint32   literal;
-  uint32   kept;
-  uint32   i;
+
+  uint32 literal;
+  uint32 kept;
+  uint32 i;
 
   position = search->trail_count;
 
-  do {
+  for (;;) {
     const uint32 *literals;
 
     NEXUS_PROGRAM_INVARIANT(clause != NULL, "search: a decision was resolved on");
     literals = (const uint32 *)(clause + 1);
 
     for (i = 0U; i < clause->size; i++) {
-      const uint32 variable = literals[i] >> 1U;
+      const uint32  variable = literals[i] >> 1U;
+      const boolean counted  = variable == resolved || search->seen[variable] ? TRUE : FALSE;
 
-      if (variable == resolved || search->seen[variable] || search->levels[variable] == 0U) {
+      if (counted || search->levels[variable] == 0U) {
         continue;
       }
 
@@ -421,15 +456,23 @@ static void o_search_learn(OSearch *search, OClause *conflict) {
       }
     }
 
-    do {
+    for (;;) {
       literal = search->trail[--position];
-    } while (!search->seen[literal >> 1U]);
+
+      if (search->seen[literal >> 1U]) {
+        break;
+      }
+    }
 
     resolved               = literal >> 1U;
     clause                 = search->reasons[resolved];
     search->seen[resolved] = FALSE;
     open--;
-  } while (open > 0U);
+
+    if (open == 0U) {
+      break;
+    }
+  }
 
   search->buffer[0] = literal ^ 1U;
 
@@ -448,7 +491,9 @@ static void o_search_learn(OSearch *search, OClause *conflict) {
       for (; k < reason->size; k++) {
         const uint32 other = literals[k] >> 1U;
 
-        if (other != variable && !search->seen[other] && search->levels[other] != 0U) {
+        const boolean in_clause = other == variable || search->seen[other] ? TRUE : FALSE;
+
+        if (!in_clause && search->levels[other] != 0U) {
           break;
         }
       }
@@ -559,13 +604,19 @@ OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large orde
       return OSR_REFUSED;
     }
 
-    for (; search->ordered < order_count && search->values[order[search->ordered] >> 1U] != 0; search->ordered++) {
+    for (; search->ordered < order_count; search->ordered++) {
+      if (search->values[order[search->ordered] >> 1U] == 0) {
+        break;
+      }
     }
 
     if (search->ordered < order_count) {
       literal = order[search->ordered];
     } else {
-      for (; search->cursor != O_VARIABLE_NONE && search->values[search->cursor] != 0; search->cursor = search->older[search->cursor]) {
+      for (; search->cursor != O_VARIABLE_NONE; search->cursor = search->older[search->cursor]) {
+        if (search->values[search->cursor] == 0) {
+          break;
+        }
       }
 
       if (search->cursor == O_VARIABLE_NONE) {

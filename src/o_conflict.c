@@ -13,7 +13,9 @@ member alone, so what remains needs every one of them.
 
 /* Summary: TRUE when member is kept and not among those of [first, end) left out on trial. */
 static boolean o_conflict_member_stays(const boolean *kept, uint32 member, uint32 first, uint32 end) {
-  return kept[member] && (member < first || member >= end);
+  const boolean left_out = member >= first && member < end ? TRUE : FALSE;
+
+  return kept[member] && !left_out;
 }
 
 /* Summary: whether the kept members outside [first, end) and the refused wish can all hold. */
@@ -35,7 +37,10 @@ static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *
 
   /* A wished constraint is stated by its wish. */
   for (w = 0U; w < problem->wish_count; w++) {
-    if (problem->wishes[w].kind == OWK_CONSTRAINT && (w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end))) {
+    const boolean of_constraint = problem->wishes[w].kind == OWK_CONSTRAINT ? TRUE : FALSE;
+    const boolean stated        = w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end) ? TRUE : FALSE;
+
+    if (of_constraint && stated) {
       selectors[problem->wishes[w].index] = O_VARIABLE_NONE;
     }
   }
@@ -43,7 +48,10 @@ static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *
   search = o_problem_search_create(&scratch, problem, selectors);
 
   for (w = 0U; w < problem->wish_count; w++) {
-    if (problem->wishes[w].kind != OWK_CONSTRAINT && (w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end))) {
+    const boolean of_item = problem->wishes[w].kind != OWK_CONSTRAINT ? TRUE : FALSE;
+    const boolean stated  = w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end) ? TRUE : FALSE;
+
+    if (of_item && stated) {
       const uint32 literal = o_wish_item_literal(&problem->wishes[w]);
 
       o_search_clause_add(search, &literal, 1U);
@@ -65,21 +73,25 @@ OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProblem *pro
   boolean       *kept; /* one per member */
   uint32        *constraints;
   uint32        *wishes;
-  uint64         limit;
-  uint64         steps   = 0U;
-  boolean        reduced = TRUE;
-  uint32         member_count;
-  uint32         block;
-  uint32         first;
-  uint32         i;
+
+  uint64  limit;
+  uint64  steps   = 0U;
+  boolean reduced = TRUE;
+  uint32  member_count;
+  uint32  block;
+  uint32  first;
+  uint32  i;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "conflict_compute: arena is NULL");
   o_problem_validate(problem);
   NEXUS_PROGRAM_PRECONDITION(solution != NULL, "conflict_compute: solution is NULL");
   NEXUS_PROGRAM_PRECONDITION(wish != ORDO_INDEX_NONE || solution->status == OSS_IMPOSSIBLE, "conflict_compute: the problem is not impossible");
-  NEXUS_PROGRAM_PRECONDITION(wish == ORDO_INDEX_NONE ||
-                                 (wish < problem->wish_count && solution->wish_states != NULL && solution->wish_states[wish] == OWS_REFUSED),
-                             "conflict_compute: the wish was not refused");
+
+  if (wish != ORDO_INDEX_NONE) {
+    NEXUS_PROGRAM_PRECONDITION(wish < problem->wish_count, "conflict_compute: no wish has that number");
+    NEXUS_PROGRAM_PRECONDITION(solution->wish_states != NULL, "conflict_compute: the solution has no wish states");
+    NEXUS_PROGRAM_PRECONDITION(solution->wish_states[wish] == OWS_REFUSED, "conflict_compute: the wish was not refused");
+  }
 
   limit        = step_limit == 0U ? (uint64)ORDO_STEP_LIMIT_DEFAULT : step_limit;
   member_count = problem->constraint_count + problem->wish_count;
@@ -100,7 +112,9 @@ OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProblem *pro
 
   /* Of the wishes, only those granted above the refused one stand in its way. */
   for (i = 0U; i < problem->wish_count; i++) {
-    kept[problem->constraint_count + i] = wish != ORDO_INDEX_NONE && i < wish && solution->wish_states[i] == OWS_GRANTED ? TRUE : FALSE;
+    const boolean ranked_above = wish != ORDO_INDEX_NONE && i < wish ? TRUE : FALSE;
+
+    kept[problem->constraint_count + i] = ranked_above && solution->wish_states[i] == OWS_GRANTED ? TRUE : FALSE;
   }
 
   for (block = member_count / 2U > 0U ? member_count / 2U : 1U; block > 0U && reduced; block /= 2U) {
@@ -108,7 +122,10 @@ OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProblem *pro
       const uint32  end = member_count - first > block ? first + block : member_count;
       OSearchResult result;
 
-      for (i = first; i < end && !kept[i]; i++) {
+      for (i = first; i < end; i++) {
+        if (kept[i]) {
+          break;
+        }
       }
 
       if (i == end) {

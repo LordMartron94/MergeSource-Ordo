@@ -217,10 +217,11 @@ static void o_test_large_at_most_one(NexusDataArena *arena) {
   OrdoWish       wishes[1];
   OrdoProblem    problem;
   OrdoSolution   solution;
-  uint32         pair[2];
-  uint32         first;
-  uint32         second;
-  uint32         i;
+
+  uint32 pair[2];
+  uint32 first;
+  uint32 second;
+  uint32 i;
 
   for (i = 0U; i < 40U; i++) {
     items[i] = i;
@@ -395,11 +396,12 @@ static void o_test_conflict_programmer_errors(NexusDataArena *arena) {
   static const OrdoConstraint constraints[1] = {{OCK_IMPLIES, NULL, 0U, {zero, 1U}}};
   static const OrdoWish       wishes[2]      = {{OWK_CHOSEN, 0U}, {OWK_UNCHOSEN, 0U}};
   static const OrdoProblem    problem        = {1U, 1U, constraints, 2U, wishes};
-  const uint32                case_count     = 7U;
-  volatile uint32             refused        = 0U;
-  volatile uint32             index;
-  OrdoSolution                solved;
-  OrdoSolution                gave_up;
+
+  const uint32    case_count = 7U;
+  volatile uint32 refused    = 0U;
+  volatile uint32 index;
+  OrdoSolution    solved;
+  OrdoSolution    gave_up;
 
   solved = ordo_solution_compute(arena, &problem, 0U);
   O_TEST_REQUIRE(solved.status == OSS_SOLVED);
@@ -747,7 +749,12 @@ static void o_test_conflict_check(const OrdoProblem *problem, const OrdoSolution
     const uint32 member = conflict->wishes[i];
 
     refused_listed = refused_listed || member == wish ? TRUE : FALSE;
-    O_TEST_REQUIRE(member == wish || (wish != ORDO_INDEX_NONE && member < wish && solution->wish_states[member] == OWS_GRANTED));
+
+    if (member != wish) {
+      O_TEST_REQUIRE(wish != ORDO_INDEX_NONE);
+      O_TEST_REQUIRE(member < wish);
+      O_TEST_REQUIRE(solution->wish_states[member] == OWS_GRANTED);
+    }
   }
 
   O_TEST_REQUIRE(refused_listed == (wish != ORDO_INDEX_NONE ? TRUE : FALSE));

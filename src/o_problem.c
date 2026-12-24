@@ -54,12 +54,14 @@ void o_problem_validate(const OrdoProblem *problem) {
   }
 
   for (i = 0U; i < problem->wish_count; i++) {
-    const OrdoWish *wish = &problem->wishes[i];
+    const OrdoWish *wish    = &problem->wishes[i];
+    const boolean   of_item = wish->kind == OWK_CHOSEN || wish->kind == OWK_UNCHOSEN ? TRUE : FALSE;
 
-    NEXUS_PROGRAM_PRECONDITION(wish->kind == OWK_CHOSEN || wish->kind == OWK_UNCHOSEN || wish->kind == OWK_CONSTRAINT, "problem: unknown wish kind");
+    NEXUS_PROGRAM_PRECONDITION(of_item || wish->kind == OWK_CONSTRAINT, "problem: unknown wish kind");
     NEXUS_PROGRAM_PRECONDITION(wish->index < (wish->kind == OWK_CONSTRAINT ? problem->constraint_count : problem->item_count),
                                "problem: a wish's index is out of range");
     (void)wish;
+    (void)of_item;
   }
 }
 
@@ -174,10 +176,11 @@ static void o_problem_at_most_one_encode(OSearch *search, const uint32 *items, u
 }
 
 OSearch *o_problem_search_create(NexusDataArena *arena, const OrdoProblem *problem, uint32 *selectors) {
-  OSearch   *search;
-  uint32    *stamps; /* one per item */
-  uint32    *distinct;
-  uint32    *literals;
+  OSearch *search;
+  uint32  *stamps; /* one per item */
+  uint32  *distinct;
+  uint32  *literals;
+
   uint_large helper_count      = 0U;
   uint_large literal_capacity  = 1U;
   uint_large distinct_capacity = 1U;

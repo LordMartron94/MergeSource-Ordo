@@ -14,20 +14,25 @@ static boolean o_solution_constraint_holds(const OrdoConstraint *constraint, con
     for (i = 0U; i < constraint->any.count; i++) {
       const uint32 item = constraint->any.items[i];
 
-      if (chosen[item] && first != O_VARIABLE_NONE && first != item) {
+      if (!chosen[item]) {
+        continue;
+      }
+
+      if (first != O_VARIABLE_NONE && first != item) {
         return FALSE;
       }
 
-      if (chosen[item]) {
-        first = item;
-      }
+      first = item;
     }
 
     return TRUE;
   }
 
   for (set_index = 0U; set_index < constraint->when_count; set_index++) {
-    for (i = 0U; i < constraint->when[set_index].count && !chosen[constraint->when[set_index].items[i]]; i++) {
+    for (i = 0U; i < constraint->when[set_index].count; i++) {
+      if (chosen[constraint->when[set_index].items[i]]) {
+        break;
+      }
     }
 
     if (i == constraint->when[set_index].count) {
@@ -133,13 +138,14 @@ OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *pro
   OSearch       *search;
   boolean       *chosen;
   boolean        all_at_once = TRUE; /* not yet tried */
-  uint32        *selectors;          /* one per constraint */
-  uint32        *preferred;          /* one literal per preference, highest rank first */
-  uint64         limit;
-  uint64         rest_steps = 0U; /* used by the search for all that is left */
-  uint_large     preference_count;
-  uint_large     preference;
-  uint32         i;
+
+  uint32    *selectors; /* one per constraint */
+  uint32    *preferred; /* one literal per preference, highest rank first */
+  uint64     limit;
+  uint64     rest_steps = 0U; /* used by the search for all that is left */
+  uint_large preference_count;
+  uint_large preference;
+  uint32     i;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "solution_compute: arena is NULL");
   o_problem_validate(problem);
