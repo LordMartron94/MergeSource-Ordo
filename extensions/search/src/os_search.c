@@ -27,6 +27,10 @@
 /* The assemblies remembered as asked, and the most places they may take together. */
 #define OS_SEARCH_SEEN_MAX    131072U
 #define OS_SEARCH_SEEN_PLACES 1048576U
+/* Assemblies held for the results: this many for each one listed, and at least the second. What
+   is not listed stands by for when a listed one falls. */
+#define OS_SEARCH_RESERVE     4U
+#define OS_SEARCH_RESERVE_MIN 64U
 /* The climb draws its own numbers, apart from the order the walk tries items in. */
 #define OS_SEARCH_CLIMB_STREAM ((uint64)0x636c696d62000000U)
 
@@ -137,12 +141,29 @@ struct OrdoSearch {
   uint32  pending;
   uint64  scored;
 
+  /*
+  The assemblies held, each in a slot: kept_order has their slots, best first. There are
+  kept_capacity + 1 slots, so that a new one is placed before the one that goes is chosen.
+  */
+  uint32   kept_capacity;
+  uint32   kept_count;
+  uint32   kept_free; /* the unused slot, once kept_capacity are held */
+  uint32  *kept_order;
+  uint32  *kept_assemblies;
+  real64  *kept_measures;
+  boolean *kept_listed;    /* per slot */
+  boolean *kept_updatable; /* per slot, listed since the last tell */
+
+  /* The slots of the results, best first. */
   uint32  keep;
-  uint32  kept_count;
-  uint32 *kept_order; /* slots, best first */
-  uint32 *kept_assemblies;
-  real64 *kept_measures;
-  uint8  *marks; /* per item, all 0 between uses */
+  uint32  difference;
+  real64  spread;
+  real64 *variances; /* of each measure over the assemblies held; only with a spread */
+  uint32 *listed;
+  uint32 *listed_before;
+  uint32  listed_count;
+
+  uint8 *marks; /* per item, all 0 between uses */
 };
 
 /* -------------------------------------------------------------------------- */
@@ -423,6 +444,7 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   OrdoSearchSettings chosen = {0};
   OrdoSearch        *search;
   uint64             ways = 0U;
+  uint_large         slots;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "search_create: arena is NULL");
   NEXUS_PROGRAM_PRECONDITION(problem != NULL, "search_create: problem is NULL");
@@ -432,8 +454,7 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   }
 
   /* Checked in every build: going on would answer a different question than the one asked. */
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.difference <= 1U, "search_create: a difference above 1 is not supported yet");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.spread == 0.0, "search_create: spread is not supported yet");
+  NEXUS_PROGRAM_PRECONDITION(chosen.spread >= 0.0 && os_search_is_finite(chosen.spread), "search_create: spread is negative or not finite");
   NEXUS_PROGRAM_PRECONDITION(problem->measure_count > 0U, "search_create: there is no measure");
 
   search                = (OrdoSearch *)os_search_allocate(arena, 1U, NEXUS_SIZEOF(OrdoSearch));
@@ -442,6 +463,8 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   search->measure_count = problem->measure_count;
   search->short_role    = ORDO_SEARCH_NONE;
   search->keep          = chosen.keep > 0U ? chosen.keep : 1U;
+  search->difference    = chosen.difference > 0U ? chosen.difference : 1U;
+  search->spread        = chosen.spread;
   search->random        = chosen.seed ^ OS_SEARCH_CLIMB_STREAM;
   search->marks         = (uint8 *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(uint8));
 
@@ -468,9 +491,18 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
 
   search->current_measures = (real64 *)os_search_allocate(arena, search->measure_count, NEXUS_SIZEOF(real64));
 
-  search->kept_order      = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
-  search->kept_assemblies = (uint32 *)os_search_allocate(arena, (uint_large)search->keep * search->place_count, NEXUS_SIZEOF(uint32));
-  search->kept_measures   = (real64 *)os_search_allocate(arena, (uint_large)search->keep * search->measure_count, NEXUS_SIZEOF(real64));
+  search->kept_capacity = search->keep < OS_SEARCH_RESERVE_MIN / OS_SEARCH_RESERVE ? OS_SEARCH_RESERVE_MIN : search->keep * OS_SEARCH_RESERVE;
+  search->kept_free     = search->kept_capacity;
+  slots                 = (uint_large)search->kept_capacity + 1U;
+
+  search->kept_order      = (uint32 *)os_search_allocate(arena, slots, NEXUS_SIZEOF(uint32));
+  search->kept_assemblies = (uint32 *)os_search_allocate(arena, slots * search->place_count, NEXUS_SIZEOF(uint32));
+  search->kept_measures   = (real64 *)os_search_allocate(arena, slots * search->measure_count, NEXUS_SIZEOF(real64));
+  search->kept_listed     = (boolean *)os_search_allocate(arena, slots, NEXUS_SIZEOF(boolean));
+  search->kept_updatable  = (boolean *)os_search_allocate(arena, slots, NEXUS_SIZEOF(boolean));
+  search->variances       = (real64 *)os_search_allocate(arena, search->measure_count, NEXUS_SIZEOF(real64));
+  search->listed          = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
+  search->listed_before   = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
 
   return search;
 }
@@ -1146,75 +1178,138 @@ uint32 ordo_search_ask(OrdoSearch *search, uint32 *out_assemblies, uint32 capaci
 /* RESULTS KEPT                                                                */
 /* -------------------------------------------------------------------------- */
 
-/* Summary: whether the kept assembly in slot ranks below this one. */
-static boolean os_search_beats(const OrdoSearch *search, const uint32 *assembly, const real64 *measures, uint32 slot) {
-  return os_search_ranks_above(search, assembly, measures, &search->kept_assemblies[(uint_large)slot * search->place_count],
-                               &search->kept_measures[(uint_large)slot * search->measure_count]);
+static uint32 *os_search_kept_assembly(const OrdoSearch *search, uint32 slot) {
+  return &search->kept_assemblies[(uint_large)slot * search->place_count];
 }
 
-/* Summary: the rank of the kept assembly holding the same items, or kept_count. */
-static uint32 os_search_same_items_find(OrdoSearch *search, const uint32 *assembly) {
-  uint32 rank;
-  uint32 place;
+static real64 *os_search_kept_measures(const OrdoSearch *search, uint32 slot) {
+  return &search->kept_measures[(uint_large)slot * search->measure_count];
+}
+
+/* Summary: whether the held assembly in slot ranks below this one. */
+static boolean os_search_beats(const OrdoSearch *search, const uint32 *assembly, const real64 *measures, uint32 slot) {
+  return os_search_ranks_above(search, assembly, measures, os_search_kept_assembly(search, slot), os_search_kept_measures(search, slot));
+}
+
+/*
+Summary: whether the assembly may be listed under the first above_count listed ones: it holds at
+  least difference items that each of them lacks, or some measure of it stands spread standard
+  deviations from that of each.
+*/
+static boolean os_search_stands_apart(OrdoSearch *search, const uint32 *assembly, const real64 *measures, uint32 above_count) {
+  boolean apart = TRUE;
+  uint32  above;
+  uint32  place;
+  uint32  m;
 
   for (place = 0U; place < search->place_count; place++) {
     search->marks[assembly[place]] = 1U;
   }
 
-  for (rank = 0U; rank < search->kept_count; rank++) {
-    const uint32 *kept = &search->kept_assemblies[(uint_large)search->kept_order[rank] * search->place_count];
+  /* Both hold as many items, so what one above has and this lacks counts either way. */
+  for (above = 0U; above < above_count && apart; above++) {
+    const uint32 *other  = os_search_kept_assembly(search, search->listed[above]);
+    uint32        others = 0U;
 
     for (place = 0U; place < search->place_count; place++) {
-      if (search->marks[kept[place]] == 0U) {
-        break;
-      }
+      others += search->marks[other[place]] == 0U ? 1U : 0U;
     }
 
-    if (place == search->place_count) {
-      break;
-    }
+    apart = others >= search->difference ? TRUE : FALSE;
   }
 
   for (place = 0U; place < search->place_count; place++) {
     search->marks[assembly[place]] = 0U;
   }
 
-  return rank;
+  /* Squares compared, so that no root is needed. */
+  for (m = 0U; m < search->measure_count && !apart && search->spread > 0.0; m++) {
+    real64 least = search->spread * search->spread * search->variances[m];
+
+    if (search->variances[m] <= 0.0) {
+      continue;
+    }
+
+    for (above = 0U; above < above_count; above++) {
+      real64 gap = measures[m] - os_search_kept_measures(search, search->listed[above])[m];
+
+      if (gap * gap < least) {
+        break;
+      }
+    }
+
+    apart = above == above_count ? TRUE : FALSE;
+  }
+
+  return apart;
 }
 
-/* Summary: puts a scored assembly into the results if it belongs there. */
-static boolean os_search_offer(OrdoSearch *search, const uint32 *assembly, const real64 *measures) {
-  uint32 same;
-  uint32 slot;
+static void os_search_variances_update(OrdoSearch *search) {
+  uint32 rank;
+  uint32 m;
+
+  for (m = 0U; m < search->measure_count; m++) {
+    real64 mean    = 0.0;
+    real64 squares = 0.0;
+
+    for (rank = 0U; rank < search->kept_count; rank++) {
+      mean += os_search_kept_measures(search, search->kept_order[rank])[m] / (real64)search->kept_count;
+    }
+
+    for (rank = 0U; rank < search->kept_count; rank++) {
+      real64 gap = os_search_kept_measures(search, search->kept_order[rank])[m] - mean;
+
+      squares += gap * gap;
+    }
+
+    search->variances[m] = squares / (real64)search->kept_count;
+  }
+}
+
+/* Summary: chooses the results among the assemblies held, from the best down. */
+static void os_search_list(OrdoSearch *search) {
+  real64  shortfall;
+  boolean met_only = FALSE;
+  uint32  rank;
+
+  if (search->spread > 0.0) {
+    os_search_variances_update(search);
+  }
+
+  for (rank = 0U; rank < search->kept_count; rank++) {
+    search->kept_listed[search->kept_order[rank]] = FALSE;
+  }
+
+  search->listed_count = 0U;
+
+  for (rank = 0U; rank < search->kept_count && search->listed_count < search->keep; rank++) {
+    uint32        slot     = search->kept_order[rank];
+    const real64 *measures = os_search_kept_measures(search, slot);
+
+    /* Once the best meets every bound, only those that do are listed; they rank first. */
+    if (met_only && os_search_missed_count(search, measures, &shortfall) > 0U) {
+      break;
+    }
+
+    if (!os_search_stands_apart(search, os_search_kept_assembly(search, slot), measures, search->listed_count)) {
+      continue;
+    }
+
+    if (search->listed_count == 0U) {
+      met_only = os_search_missed_count(search, measures, &shortfall) == 0U ? TRUE : FALSE;
+    }
+
+    search->listed[search->listed_count++] = slot;
+    search->kept_listed[slot]              = TRUE;
+  }
+}
+
+/* Summary: puts slot, not in the order, at its rank among the others held. */
+static void os_search_kept_place(OrdoSearch *search, uint32 slot) {
   uint32 rank;
 
-  if (search->kept_count == search->keep && !os_search_beats(search, assembly, measures, search->kept_order[search->keep - 1U])) {
-    return FALSE;
-  }
-
-  same = os_search_same_items_find(search, assembly);
-
-  /* Take the slot of the one it replaces: the same items, else the last of a full list. */
-  if (same < search->kept_count) {
-    if (!os_search_beats(search, assembly, measures, search->kept_order[same])) {
-      return FALSE;
-    }
-
-    slot = search->kept_order[same];
-
-    for (rank = same; rank + 1U < search->kept_count; rank++) {
-      search->kept_order[rank] = search->kept_order[rank + 1U];
-    }
-
-    search->kept_count--;
-  } else if (search->kept_count == search->keep) {
-    slot = search->kept_order[--search->kept_count];
-  } else {
-    slot = search->kept_count;
-  }
-
   for (rank = search->kept_count; rank > 0U; rank--) {
-    if (!os_search_beats(search, assembly, measures, search->kept_order[rank - 1U])) {
+    if (!os_search_beats(search, os_search_kept_assembly(search, slot), os_search_kept_measures(search, slot), search->kept_order[rank - 1U])) {
       break;
     }
 
@@ -1223,11 +1318,142 @@ static boolean os_search_offer(OrdoSearch *search, const uint32 *assembly, const
 
   search->kept_order[rank] = slot;
   search->kept_count++;
+}
 
-  nexus_memory_bytes_copy(assembly, &search->kept_assemblies[(uint_large)slot * search->place_count],
-                          (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
-  nexus_memory_bytes_copy(measures, &search->kept_measures[(uint_large)slot * search->measure_count],
-                          (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
+static void os_search_kept_take(OrdoSearch *search, uint32 rank) {
+  for (; rank + 1U < search->kept_count; rank++) {
+    search->kept_order[rank] = search->kept_order[rank + 1U];
+  }
+
+  search->kept_count--;
+}
+
+/* Summary: the rank of the held assembly equal to this one, or kept_count. */
+static uint32 os_search_kept_find(const OrdoSearch *search, const uint32 *assembly) {
+  uint_large size = (uint_large)search->place_count * NEXUS_SIZEOF(uint32);
+  uint32     rank;
+
+  for (rank = 0U; rank < search->kept_count; rank++) {
+    if (nexus_memory_bytes_equal(os_search_kept_assembly(search, search->kept_order[rank]), assembly, size)) {
+      break;
+    }
+  }
+
+  return rank;
+}
+
+/*
+Summary: whether a new assembly could neither be listed nor stand by, which most cannot once as
+  many as there is room for are held. Saves listing anew for each.
+*/
+static boolean os_search_is_passed_over(OrdoSearch *search, const uint32 *assembly, const real64 *measures) {
+  real64 shortfall;
+  uint32 above;
+  uint32 rank;
+
+  if (search->kept_count < search->kept_capacity) {
+    return FALSE;
+  }
+
+  for (rank = search->kept_count; rank > 0U; rank--) {
+    if (!search->kept_listed[search->kept_order[rank - 1U]]) {
+      break;
+    }
+  }
+
+  if (rank == 0U || os_search_beats(search, assembly, measures, search->kept_order[rank - 1U])) {
+    return FALSE;
+  }
+
+  for (above = 0U; above < search->listed_count; above++) {
+    if (os_search_beats(search, assembly, measures, search->listed[above])) {
+      break;
+    }
+  }
+
+  if (above == search->keep) {
+    return TRUE;
+  }
+
+  if (above > 0U && os_search_missed_count(search, measures, &shortfall) > 0U &&
+      os_search_missed_count(search, os_search_kept_measures(search, search->listed[0]), &shortfall) == 0U) {
+    return TRUE;
+  }
+
+  return os_search_stands_apart(search, assembly, measures, above) ? FALSE : TRUE;
+}
+
+/* Summary: holds a scored assembly if there is a use for it; TRUE when the results changed. */
+static boolean os_search_offer(OrdoSearch *search, const uint32 *assembly, const real64 *measures) {
+  uint32  slot;
+  uint32  rank;
+  uint32  before_count;
+  boolean changed;
+
+  if (os_search_is_passed_over(search, assembly, measures) || os_search_kept_find(search, assembly) < search->kept_count) {
+    return FALSE;
+  }
+
+  before_count = search->listed_count;
+  nexus_memory_bytes_copy(search->listed, search->listed_before, (uint_large)before_count * NEXUS_SIZEOF(uint32));
+
+  slot = search->kept_count < search->kept_capacity ? search->kept_count : search->kept_free;
+  nexus_memory_bytes_copy(assembly, os_search_kept_assembly(search, slot), (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  nexus_memory_bytes_copy(measures, os_search_kept_measures(search, slot), (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
+  search->kept_updatable[slot] = FALSE;
+
+  os_search_kept_place(search, slot);
+  os_search_list(search);
+
+  changed = search->listed_count != before_count ||
+                    !nexus_memory_bytes_equal(search->listed, search->listed_before, (uint_large)before_count * NEXUS_SIZEOF(uint32))
+                ? TRUE
+                : FALSE;
+
+  /* One too many: the worst that is not listed goes. */
+  if (search->kept_count > search->kept_capacity) {
+    for (rank = search->kept_count - 1U; rank > 0U; rank--) {
+      if (!search->kept_listed[search->kept_order[rank]]) {
+        break;
+      }
+    }
+
+    search->kept_free = search->kept_order[rank];
+    os_search_kept_take(search, rank);
+  }
+
+  return changed;
+}
+
+boolean ordo_search_measures_update(OrdoSearch *search, const uint32 *assembly, const real64 *measures) {
+  uint32 rank;
+  uint32 slot;
+  uint32 m;
+
+  NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_measures_update: search is NULL");
+  NEXUS_PROGRAM_PRECONDITION(assembly != NULL, "search_measures_update: assembly is NULL");
+  NEXUS_PROGRAM_PRECONDITION(measures != NULL, "search_measures_update: measures is NULL");
+
+  for (m = 0U; m < search->measure_count; m++) {
+    NEXUS_PROGRAM_PRECONDITION(os_search_is_finite(measures[m]), "search_measures_update: a measure is not finite");
+  }
+
+  os_search_assembly_write(search, assembly, search->built);
+  rank = os_search_kept_find(search, search->built);
+
+  if (rank == search->kept_count || !search->kept_updatable[search->kept_order[rank]]) {
+    return FALSE;
+  }
+
+  slot = search->kept_order[rank];
+  os_search_kept_take(search, rank);
+  nexus_memory_bytes_copy(measures, os_search_kept_measures(search, slot), (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
+  os_search_kept_place(search, slot);
+  os_search_list(search);
+
+  for (rank = 0U; rank < search->listed_count; rank++) {
+    search->kept_updatable[search->listed[rank]] = TRUE;
+  }
 
   return TRUE;
 }
@@ -1261,6 +1487,11 @@ boolean ordo_search_tell(OrdoSearch *search, const real64 *measures) {
     search->restart = TRUE;
   }
 
+  /* What can be updated from here on: the results as they are now. */
+  for (i = 0U; i < search->kept_count; i++) {
+    search->kept_updatable[search->kept_order[i]] = search->kept_listed[search->kept_order[i]];
+  }
+
   search->scored += search->pending;
   search->pending = 0U;
 
@@ -1284,54 +1515,39 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
   NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_results_get: search is NULL");
 
   nexus_memory_object_clear(results);
-  assemblies = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->place_count * NEXUS_SIZEOF(uint32));
-  measures   = (real64 *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->measure_count * NEXUS_SIZEOF(real64));
+  assemblies = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->listed_count * search->place_count * NEXUS_SIZEOF(uint32));
+  measures   = (real64 *)nexus_data_arena_allocate(arena, (uint_large)search->listed_count * search->measure_count * NEXUS_SIZEOF(real64));
+  missed     = (boolean *)nexus_data_arena_allocate(arena, (uint_large)search->listed_count * search->bound_count * NEXUS_SIZEOF(boolean));
 
-  missed = (boolean *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->bound_count * NEXUS_SIZEOF(boolean));
+  for (rank = 0U; rank < search->listed_count; rank++) {
+    uint32        slot   = search->listed[rank];
+    const real64 *scored = os_search_kept_measures(search, slot);
 
-  for (rank = 0U; rank < search->kept_count; rank++) {
-    uint32 slot = search->kept_order[rank];
+    nexus_memory_bytes_copy(os_search_kept_assembly(search, slot), &assemblies[(uint_large)rank * search->place_count],
+                            (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+    nexus_memory_bytes_copy(scored, &measures[(uint_large)rank * search->measure_count], (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
 
     for (bound_at = 0U; bound_at < search->bound_count; bound_at++) {
       const OsBound *bound = &search->bounds[bound_at];
-      real64         value = search->kept_measures[((uint_large)slot * search->measure_count) + bound->measure];
 
-      missed[((uint_large)rank * search->bound_count) + bound_at] = os_search_bound_gap(bound, value) > 0.0 ? TRUE : FALSE;
-    }
-
-    nexus_memory_bytes_copy(&search->kept_assemblies[(uint_large)slot * search->place_count], &assemblies[(uint_large)rank * search->place_count],
-                            (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
-    nexus_memory_bytes_copy(&search->kept_measures[(uint_large)slot * search->measure_count], &measures[(uint_large)rank * search->measure_count],
-                            (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
-  }
-
-  results.complete = search->exhausted && search->pending == 0U ? TRUE : FALSE;
-  results.count    = search->kept_count;
-  results.status   = results.complete ? OSST_IMPOSSIBLE : OSST_NONE_FOUND;
-
-  if (results.count > 0U) {
-    results.status = OSST_FOUND;
-
-    if (os_search_missed_count(search, measures, &shortfall) > 0U) {
-      results.status = OSST_CLOSEST;
+      missed[((uint_large)rank * search->bound_count) + bound_at] = os_search_bound_gap(bound, scored[bound->measure]) > 0.0 ? TRUE : FALSE;
     }
   }
 
-  /* Once the best meets every bound, only those that do are listed; they rank first. */
-  if (results.status == OSST_FOUND) {
-    for (rank = 1U; rank < results.count; rank++) {
-      if (os_search_missed_count(search, &measures[(uint_large)rank * search->measure_count], &shortfall) > 0U) {
-        results.count = rank;
-        break;
-      }
-    }
-  }
-
+  results.complete    = search->exhausted && search->pending == 0U ? TRUE : FALSE;
+  results.count       = search->listed_count;
   results.place_count = search->place_count;
   results.assemblies  = assemblies;
   results.measures    = measures;
   results.missed      = missed;
   results.scored      = search->scored;
   results.short_role  = search->short_role;
+
+  if (results.count == 0U) {
+    results.status = results.complete ? OSST_IMPOSSIBLE : OSST_NONE_FOUND;
+  } else {
+    results.status = os_search_missed_count(search, measures, &shortfall) == 0U ? OSST_FOUND : OSST_CLOSEST;
+  }
+
   return results;
 }
