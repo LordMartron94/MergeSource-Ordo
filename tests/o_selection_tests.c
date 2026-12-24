@@ -30,25 +30,21 @@ static void o_test_required_traits_reject(NexusDataArena *arena) {
 }
 
 static void o_test_selection_require(const OrdoSelection *selection, const uint32 *expected, uint32 count, int line) {
-  uint32 i;
-
   if (selection->count != count) {
     o_test_failure_report(__FILE__, line, "selection count differs");
 
     return;
   }
 
-  for (i = 0U; i < count; i++) {
-    if (selection->ranked[i] != expected[i]) {
-      o_test_failure_report(__FILE__, line, "ranking differs");
-
-      return;
-    }
-  }
+  o_test_numbers_require(selection->ranked, expected, count, "ranking differs", line);
 }
 
-/* Each rule is opposed by every rule below it, so only the order of the rules gives the expected ranking. */
 static void o_test_primary_ranks_first(NexusDataArena *arena) {
+  /*
+  Each rule is opposed by every rule below it, so only the order of the rules gives the expected
+  ranking.
+  */
+
   const uint32     expected[2]   = {1U, 0U};
   OrdoCandidate    candidates[2] = {0};
   OrdoRequirements requirements  = {0};
@@ -207,8 +203,9 @@ static void o_test_nothing_admissible(NexusDataArena *arena) {
 }
 
 #if NEXUS_DEVELOPER_MODE
-/* Each case is one broken precondition; control must come back through the recovery point. */
 static void o_test_selection_programmer_errors(NexusDataArena *arena) {
+  /* Each case is one broken precondition; control must come back through the recovery point. */
+
   jmp_buf         recovery_point;
   const uint32    case_count = 7U;
   volatile uint32 refused    = 0U;

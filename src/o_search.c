@@ -2,7 +2,10 @@
 
 #include "./o_internal.h"
 
-/* The literals follow the struct. The first two are watched, and next[w] continues the watch list of literal w. */
+/*
+The literals follow the struct. The first two are watched, and next[w] continues the watch list
+of literal w.
+*/
 typedef struct OClause {
   struct OClause *next[2];
   uint32          size;
@@ -13,12 +16,18 @@ typedef struct OClause {
 
 /* Conflicts before the first restart, multiplied along the Luby sequence 1 1 2 1 1 2 4. */
 #define O_SEARCH_RESTART_UNIT 64U
-/* Learned clauses are thinned at a restart once there are this many; the number then grows by the step below. */
+/*
+Learned clauses are thinned at a restart once there are this many; the number then grows by the
+step below.
+*/
 #define O_SEARCH_LEARNED_CAPACITY 4000U
 #define O_SEARCH_LEARNED_STEP     1000U
 /* A learned clause this short is never dropped. */
 #define O_SEARCH_SHORT_CLAUSE 8U
-/* A run with a longer order gives up once it has assigned this many values per variable: its dead ends cost too much. */
+/*
+A run with a longer order gives up once it has assigned this many values per variable: its dead
+ends cost too much.
+*/
 #define O_SEARCH_ORDER_PASSES 16U
 
 struct OSearch {
@@ -168,13 +177,13 @@ static OClause *o_search_learned_store(OSearch *search, NexusDataArena *arena, c
   return clause;
 }
 
-/*
-Summary: at level 0, drops the older half of the learned clauses that are long.
-Description:
-  Every learned clause follows from the others, so dropping one changes no answer. No reason is read again for a value
-  at level 0, so none has to be kept for one.
-*/
+/* Summary: at level 0, drops the older half of the learned clauses that are long. */
 static void o_search_learned_thin(OSearch *search) {
+  /*
+  Every learned clause follows from the others, so dropping one changes no answer. No reason is
+  read again for a value at level 0, so none has to be kept for one.
+  */
+
   NexusDataArena next;
   OClause      **kept;
   OClause       *clause;
@@ -369,13 +378,14 @@ static void o_search_bump(OSearch *search, uint32 variable) {
   }
 }
 
-/*
-Summary: learns a clause from a conflict above level 0, goes back to where it first says something and asserts it.
-Description:
-  Resolves the conflict against the reasons of the current level until one literal of that level is left (the first
-  unique implication point). The learned clause follows from the added ones, so it holds in every model.
-*/
+/* Summary: learns a clause from a conflict above level 0, goes back and asserts it. */
 static void o_search_learn(OSearch *search, OClause *conflict) {
+  /*
+  Resolves the conflict against the reasons of the current level until one literal of that level
+  is left (the first unique implication point). The learned clause follows from the added ones,
+  so it holds in every model.
+  */
+
   OClause *clause   = conflict;
   uint32   resolved = O_VARIABLE_NONE;
   uint32   position;
@@ -423,7 +433,10 @@ static void o_search_learn(OSearch *search, OClause *conflict) {
 
   search->buffer[0] = literal ^ 1U;
 
-  /* A literal implied by others of the clause says nothing: drop it when its whole reason is in the clause already. */
+  /*
+  A literal implied by others of the clause says nothing: drop it when its whole reason is in
+  the clause already.
+  */
   for (i = 1U, kept = 1U; i < count; i++) {
     const uint32   variable = search->buffer[i] >> 1U;
     const OClause *reason   = search->reasons[variable];
@@ -516,7 +529,10 @@ OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large orde
       search->steps++;
       o_search_learn(search, conflict);
 
-      /* A restart keeps what was learned and the values variables had, and lets recent dead ends decide first. */
+      /*
+      A restart keeps what was learned and the values variables had, and lets recent dead ends
+      decide first.
+      */
       if (--search->conflicts_left == 0U) {
         if ((search->luby_u & (0U - search->luby_u)) == search->luby_v) {
           search->luby_u++;
@@ -536,7 +552,9 @@ OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large orde
       continue;
     }
 
-    /* Nothing is decided before order[0], so it can only be false when that holds in every model. */
+    /*
+    Nothing is decided before order[0], so it can only be false when that holds in every model.
+    */
     if (order_count > 0U && o_search_value_get(search, order[0]) < 0) {
       return OSR_REFUSED;
     }

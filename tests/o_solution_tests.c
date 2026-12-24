@@ -6,7 +6,7 @@
 
 #include "./o_test.h"
 
-/* expected holds one '1' or '0' per item. */
+/* Summary: expected holds one '1' or '0' per item. */
 static void o_test_chosen_require(const OrdoSolution *solution, const char *expected, int line) {
   uint32 i;
 
@@ -129,8 +129,12 @@ static void o_test_states_require(const OrdoSolution *solution, const OrdoWishSt
   }
 }
 
-/* 0 must be chosen and needs 1 (a version range); it also needs 1 or 2 (the requirement without the range). */
 static void o_test_wishes_and_breakable_constraints(NexusDataArena *arena) {
+  /*
+  0 must be chosen and needs 1 (a version range); it also needs 1 or 2 (the requirement without
+  the range).
+  */
+
   static const uint32         zero[1]        = {0U};
   static const uint32         one[1]         = {1U};
   static const uint32         providers[2]   = {1U, 2U};
@@ -173,8 +177,12 @@ static void o_test_wishes_and_breakable_constraints(NexusDataArena *arena) {
   o_test_states_require(&solution, states, 3U, __LINE__);
 }
 
-/* The recipe of the header: three versions 0 (oldest) to 2, exactly one wanted by something else. */
 static void o_test_version_preference(NexusDataArena *arena) {
+  /*
+  The recipe of the header: three versions 0 (oldest) to 2, exactly one wanted by something
+  else.
+  */
+
   static const uint32         versions[3]    = {0U, 1U, 2U};
   static const uint32         newest[1]      = {2U};
   static const OrdoConstraint constraints[3] = {
@@ -198,8 +206,12 @@ static void o_test_version_preference(NexusDataArena *arena) {
   o_test_chosen_require(&solution, "000", __LINE__);
 }
 
-/* A set larger than any the random problems make, so that each pair of a long list is shown to exclude each other. */
 static void o_test_large_at_most_one(NexusDataArena *arena) {
+  /*
+  A set larger than any the random problems make, so that each pair of a long list is shown to
+  exclude each other.
+  */
+
   uint32         items[41];
   OrdoConstraint constraints[3];
   OrdoWish       wishes[1];
@@ -256,11 +268,13 @@ static void o_test_large_at_most_one(NexusDataArena *arena) {
   O_TEST_REQUIRE(solution.chosen[3] && solution.chosen[39] && !solution.chosen[7]);
 }
 
-/*
-A problem the size of a large package set, two versions of each package and the old one wished away: every wish needs
-the search to change its first answer. A search for each on its own would not finish in the test's time.
-*/
 static void o_test_many_unmet_wishes(NexusDataArena *arena) {
+  /*
+  A problem the size of a large package set, two versions of each package and the old one wished
+  away: every wish needs the search to change its first answer. A search for each on its own
+  would not finish in the test's time.
+  */
+
   const uint32    package_count = 50000U;
   uint32         *items         = (uint32 *)nexus_data_arena_allocate(arena, 2U * (uint_large)package_count * NEXUS_SIZEOF(uint32));
   OrdoConstraint *constraints   = (OrdoConstraint *)nexus_data_arena_allocate(arena, (uint_large)package_count * NEXUS_SIZEOF(OrdoConstraint));
@@ -314,7 +328,7 @@ static void o_test_list_require(const uint32 *list, uint32 count, const char *ex
   }
 }
 
-/* constraints and wishes hold one digit per expected member. */
+/* Summary: constraints and wishes hold one digit per expected member. */
 static void o_test_conflict_require(const OrdoConflict *conflict, const char *constraints, const char *wishes, int line) {
   o_test_list_require(conflict->constraints, conflict->constraint_count, constraints, line);
   o_test_list_require(conflict->wishes, conflict->wish_count, wishes, line);
@@ -324,8 +338,9 @@ static void o_test_conflict_require(const OrdoConflict *conflict, const char *co
   }
 }
 
-/* 0 and 1 must both be chosen but exclude each other; 2 has nothing to do with it. */
 static void o_test_conflict_of_impossible(NexusDataArena *arena) {
+  /* 0 and 1 must both be chosen but exclude each other; 2 has nothing to do with it. */
+
   static const uint32         items[3]       = {0U, 1U, 2U};
   static const OrdoConstraint constraints[4] = {{OCK_IMPLIES, NULL, 0U, {&items[2], 1U}},
                                                 {OCK_AT_MOST_ONE, NULL, 0U, {items, 2U}},
@@ -343,8 +358,12 @@ static void o_test_conflict_of_impossible(NexusDataArena *arena) {
   o_test_conflict_require(&conflict, "123", "", __LINE__);
 }
 
-/* 0 must be chosen; keeping its version range (1) then forbids 2, which an earlier wish asks for. */
 static void o_test_conflict_of_refused_wish(NexusDataArena *arena) {
+  /*
+  0 must be chosen; keeping its version range (1) then forbids 2, which an earlier wish asks
+  for.
+  */
+
   static const uint32         items[4]       = {0U, 1U, 2U, 3U};
   static const OrdoItems      when_zero[1]   = {{items, 1U}};
   static const OrdoConstraint constraints[4] = {{OCK_IMPLIES, NULL, 0U, {&items[0], 1U}},
@@ -368,8 +387,9 @@ static void o_test_conflict_of_refused_wish(NexusDataArena *arena) {
 }
 
 #if NEXUS_DEVELOPER_MODE
-/* Each case is one broken precondition; control must come back through the recovery point. */
 static void o_test_conflict_programmer_errors(NexusDataArena *arena) {
+  /* Each case is one broken precondition; control must come back through the recovery point. */
+
   jmp_buf                     recovery_point;
   static const uint32         zero[1]        = {0U};
   static const OrdoConstraint constraints[1] = {{OCK_IMPLIES, NULL, 0U, {zero, 1U}}};
@@ -388,7 +408,10 @@ static void o_test_conflict_programmer_errors(NexusDataArena *arena) {
   gave_up.chosen      = NULL;
   gave_up.wish_states = NULL;
 
-  /* A granted wish, a wish that does not exist, a solved problem, a gave-up one (both ways) and NULL arguments. */
+  /*
+  A granted wish, a wish that does not exist, a solved problem, a gave-up one (both ways) and
+  NULL arguments.
+  */
   for (index = 0U; index < case_count; index++) {
     NexusDataArena     *used_arena    = arena;
     const OrdoProblem  *used_problem  = &problem;
@@ -514,7 +537,7 @@ static void o_test_problem_generate(NexusRandomGenerator *generator, OTestProble
   }
 }
 
-/* A selection is a bit per item. */
+/* Summary: a selection is a bit per item. */
 static boolean o_test_items_any(const OrdoItems *items, uint32 selection) {
   uint32 i;
 
@@ -557,7 +580,7 @@ static boolean o_test_wish_holds(const OrdoProblem *problem, const OrdoWish *wis
   return ((selection >> wish->index) & 1U) == (wish->kind == OWK_CHOSEN ? 1U : 0U) ? TRUE : FALSE;
 }
 
-/* Whether every constraint that no wish names holds. */
+/* Summary: whether every constraint that no wish names holds. */
 static boolean o_test_selection_valid(const OrdoProblem *problem, uint32 selection) {
   uint32 c;
   uint32 i;
@@ -577,11 +600,13 @@ static boolean o_test_selection_valid(const OrdoProblem *problem, uint32 selecti
   return TRUE;
 }
 
-/*
-Every selection is tried. The best one is valid, grants the wishes of the highest ranks, and among those is the
-smallest number: leaving items out from the highest number down.
-*/
+/* Summary: the best valid selection, found by trying every one. */
 static boolean o_test_exhaustive_search(const OrdoProblem *problem, uint32 *out_selection) {
+  /*
+  Every selection is tried. The best one is valid, grants the wishes of the highest ranks, and
+  among those is the smallest number: leaving items out from the highest number down.
+  */
+
   boolean found      = FALSE;
   uint32  best_score = 0U;
   uint32  selection;
@@ -619,8 +644,13 @@ static uint32 o_test_selection_of(const OrdoSolution *solution, uint32 item_coun
   return selection;
 }
 
-/* Clauses of three random literals near the density where half are impossible, so that the search must learn and jump back. */
+/* Summary: random three-literal clauses, about half of the problems impossible. */
 static void o_test_dense_generate(NexusRandomGenerator *generator, OTestProblem *test) {
+  /*
+  Clauses of three random literals near the density where half are impossible, so that the
+  search must learn and jump back.
+  */
+
   uint32 c;
   uint32 i;
 
@@ -673,7 +703,7 @@ static boolean o_test_constraint_wished(const OrdoProblem *problem, uint32 const
   return FALSE;
 }
 
-/* Whether no selection meets every member of the conflict but the one at position dropped. */
+/* Summary: whether the conflict still clashes without the member at position dropped. */
 static boolean o_test_conflict_clashes(const OrdoProblem *problem, const OrdoConflict *conflict, uint32 dropped) {
   uint32 selection;
   uint32 i;
@@ -699,11 +729,13 @@ static boolean o_test_conflict_clashes(const OrdoProblem *problem, const OrdoCon
   return TRUE;
 }
 
-/*
-The members are unbreakable constraints, granted wishes above the refused one and that one, and together they clash.
-A reduced conflict needs every one of them.
-*/
+/* Summary: the members of a conflict clash, and a reduced one needs each of them. */
 static void o_test_conflict_check(const OrdoProblem *problem, const OrdoSolution *solution, uint32 wish, const OrdoConflict *conflict) {
+  /*
+  The members are unbreakable constraints, granted wishes above the refused one and that one,
+  and together they clash. A reduced conflict needs every one of them.
+  */
+
   boolean refused_listed = FALSE;
   uint32  i;
 
@@ -726,7 +758,7 @@ static void o_test_conflict_check(const OrdoProblem *problem, const OrdoSolution
   }
 }
 
-/* Explains whatever the solution refused. Returns how many of the conflicts were not reduced. */
+/* Summary: explains every refusal; returns how many conflicts were not reduced. */
 static uint32 o_test_conflicts_check(NexusDataArena *arena, const OrdoProblem *problem, const OrdoSolution *solution, uint64 step_limit) {
   uint32 unreduced = 0U;
   uint32 wish;
@@ -803,11 +835,12 @@ static void o_test_random_problems(void) {
   O_TEST_REQUIRE(impossible > 50U && impossible < O_TEST_DENSE_PROBLEM_COUNT - 50U);
 }
 
-/*
-Eight pigeons each needing one of seven holes of their own: impossible, and only a long search can show it, long enough
-that what was learned is thinned on the way.
-*/
 static void o_test_impossible_and_gave_up(NexusDataArena *arena) {
+  /*
+  Eight pigeons each needing one of seven holes of their own: impossible, and only a long search
+  can show it, long enough that what was learned is thinned on the way.
+  */
+
   uint32         rows[8][7];
   uint32         columns[7][8];
   OrdoConstraint constraints[15];
@@ -854,8 +887,9 @@ static void o_test_impossible_and_gave_up(NexusDataArena *arena) {
   O_TEST_REQUIRE(solution.chosen == NULL && solution.wish_states == NULL);
 }
 
-/* Each random problem under every small limit, twice. */
 static void o_test_step_limits(void) {
+  /* Each random problem under every small limit, twice. */
+
   NexusRandomGenerator generator;
   uint32               unfinished = 0U;
   uint32               gave_up    = 0U;
@@ -900,7 +934,10 @@ static void o_test_step_limits(void) {
           continue;
         }
 
-        /* A wish that was tried is reported as the selection has it, and none follows an untried one. */
+        /*
+        A wish that was tried is reported as the selection has it, and none follows an untried
+        one.
+        */
         O_TEST_REQUIRE((first.wish_states[i] == OWS_GRANTED) == o_test_wish_holds(&test.problem, &test.wishes[i], selection));
         O_TEST_REQUIRE(untried == 0U);
       }
@@ -917,8 +954,12 @@ static void o_test_step_limits(void) {
   O_TEST_REQUIRE(gave_up > 100U);
 }
 
-/* A limit cuts shrinking short: the conflict still clashes, and says that it may hold more than it needs. */
 static void o_test_conflict_step_limits(void) {
+  /*
+  A limit cuts shrinking short: the conflict still clashes, and says that it may hold more than
+  it needs.
+  */
+
   NexusRandomGenerator generator;
   uint32               unreduced = 0U;
   uint32               round;

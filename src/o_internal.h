@@ -10,8 +10,10 @@ typedef struct OAdjacency {
   uint32 *edges;
 } OAdjacency;
 
-/* Orders uint64 keys, smallest first, for a Nexus priority queue. Ordo's until a second Library needs it. */
+/* Summary: orders uint64 keys, smallest first, for a Nexus priority queue. */
 static NEXUS_MAYBE_UNUSED int32 o_key_compare(const void *left, const void *right, void *user_data) {
+  /* Ordo's until a second Library needs it. */
+
   const uint64 left_key  = *(const uint64 *)left;
   const uint64 right_key = *(const uint64 *)right;
 
@@ -42,12 +44,14 @@ extern void o_reach_spread(NexusDataArena *scratch, const OrdoGraph *graph, bool
 /*
 Summary: a clause-learning search over variables 0..variable_count-1.
 Description:
-  A literal is 2 * variable, plus 1 when it says the variable is false. A run first decides the literals of its order,
-  in that order. Then it picks the variables of recent dead ends first and gives each the value it last had, false at
-  the start, lower numbers last. What it finds depends only on the calls made.
+  A literal is 2 * variable, plus 1 when it says the variable is false. A run first decides the
+  literals of its order, in that order. Then it picks the variables of recent dead ends first
+  and gives each the value it last had, false at the start, lower numbers last. What it finds
+  depends only on the calls made.
 */
 typedef struct OSearch OSearch;
 
+/* Summary: how a search run ended. */
 typedef enum OSearchResult {
   OSR_FOUND,   /* every variable has a value and no clause is broken */
   OSR_REFUSED, /* no model has order[0] true; with no order, the clauses cannot all hold */
@@ -65,10 +69,11 @@ extern void o_search_clause_add(OSearch *search, const uint32 *literals, uint32 
 /*
 Summary: searches for the model that comes first in the order's preference.
 Description:
-  The model found has order[0] true if any model does, then order[1] true if that can go with it, and so on down the
-  order. A variable may be in the order more than once; its first literal counts. A step is one conflict; step_limit
-  counts them over all runs of this search. A run with more than one literal in its order also gives up when its dead
-  ends make it redo too much of the problem. order may be NULL when order_count is 0.
+  The model found has order[0] true if any model does, then order[1] true if that can go with
+  it, and so on down the order. A variable may be in the order more than once; its first literal
+  counts. A step is one conflict; step_limit counts them over all runs of this search. A run
+  with more than one literal in its order also gives up when its dead ends make it redo too much
+  of the problem. order may be NULL when order_count is 0.
 */
 extern OSearchResult o_search_run(OSearch *search, const uint32 *order, uint_large order_count, uint64 step_limit);
 
@@ -102,8 +107,9 @@ extern void o_problem_validate(const OrdoProblem *problem);
 /*
 Summary: a search holding the clauses of a validated problem. Variable i is item i.
 Params:
-  selectors  one per constraint, in and out. O_VARIABLE_NONE: it must hold. O_SELECTOR_OMITTED: not stated.
-             O_SELECTOR_WANTED: it must hold when its selector is true; replaced by that variable's number.
+  selectors  one per constraint, in and out. O_VARIABLE_NONE: it must hold.
+             O_SELECTOR_OMITTED: not stated. O_SELECTOR_WANTED: it must hold when its selector
+             is true; replaced by that variable's number.
 Ownership: the search lives in arena; call o_search_destroy before releasing it.
 */
 extern OSearch *o_problem_search_create(NexusDataArena *arena, const OrdoProblem *problem, uint32 *selectors);

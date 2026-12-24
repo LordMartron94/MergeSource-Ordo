@@ -6,19 +6,6 @@
 
 #include "./o_test.h"
 
-/* The expected values are written out, so a mismatch names the first position that differs. */
-static void o_test_nodes_require(const uint32 *actual, const uint32 *expected, uint32 count, int line) {
-  uint32 i;
-
-  for (i = 0U; i < count; i++) {
-    if (actual[i] != expected[i]) {
-      o_test_failure_report(__FILE__, line, "node arrays differ");
-
-      return;
-    }
-  }
-}
-
 static void o_test_order_by_priority_then_number(NexusDataArena *arena) {
   const uint32 priorities[5] = {0U, 0U, 7U, 0U, 9U};
   const uint32 expected[5]   = {2U, 1U, 4U, 3U, 0U};
@@ -36,7 +23,7 @@ static void o_test_order_by_priority_then_number(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 5U);
 
   if (order.count == 5U) {
-    o_test_nodes_require(order.nodes, expected, 5U, __LINE__);
+    o_test_numbers_require(order.nodes, expected, 5U, "node arrays differ", __LINE__);
   }
 }
 
@@ -68,7 +55,7 @@ static void o_test_unavailable_and_unwanted(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 2U);
 
   if (order.count == 2U) {
-    o_test_nodes_require(order.nodes, expected, 2U, __LINE__);
+    o_test_numbers_require(order.nodes, expected, 2U, "node arrays differ", __LINE__);
   }
 
   for (i = 0U; i < 7U; i++) {
@@ -76,8 +63,8 @@ static void o_test_unavailable_and_unwanted(NexusDataArena *arena) {
     O_TEST_REQUIRE(order.cycle_of[i] == ORDO_NODE_NONE);
   }
 
-  o_test_nodes_require(order.causes, causes, 7U, __LINE__);
-  o_test_nodes_require(order.via, via, 7U, __LINE__);
+  o_test_numbers_require(order.causes, causes, 7U, "node arrays differ", __LINE__);
+  o_test_numbers_require(order.via, via, 7U, "node arrays differ", __LINE__);
   O_TEST_REQUIRE(order.cycle_count == 0U);
   O_TEST_REQUIRE(order.dropped_count == 0U);
 }
@@ -113,23 +100,23 @@ static void o_test_cycles(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 2U);
 
   if (order.count == 2U) {
-    o_test_nodes_require(order.nodes, expected, 2U, __LINE__);
+    o_test_numbers_require(order.nodes, expected, 2U, "node arrays differ", __LINE__);
   }
 
   for (i = 0U; i < 9U; i++) {
     O_TEST_REQUIRE(order.states[i] == states[i]);
   }
 
-  o_test_nodes_require(order.causes, causes, 9U, __LINE__);
-  o_test_nodes_require(order.via, via, 9U, __LINE__);
-  o_test_nodes_require(order.cycle_of, cycle_of, 9U, __LINE__);
+  o_test_numbers_require(order.causes, causes, 9U, "node arrays differ", __LINE__);
+  o_test_numbers_require(order.via, via, 9U, "node arrays differ", __LINE__);
+  o_test_numbers_require(order.cycle_of, cycle_of, 9U, "node arrays differ", __LINE__);
   O_TEST_REQUIRE(order.cycle_count == 2U);
 
   if (order.cycle_count == 2U) {
     O_TEST_REQUIRE(order.cycles[0].member_count == 4U);
     O_TEST_REQUIRE(order.cycles[0].path_length == 3U);
-    o_test_nodes_require(order.cycles[0].members, members, 4U, __LINE__);
-    o_test_nodes_require(order.cycles[0].path, path, 3U, __LINE__);
+    o_test_numbers_require(order.cycles[0].members, members, 4U, "node arrays differ", __LINE__);
+    o_test_numbers_require(order.cycles[0].path, path, 3U, "node arrays differ", __LINE__);
     O_TEST_REQUIRE(order.cycles[1].member_count == 1U && order.cycles[1].members[0] == 5U);
     O_TEST_REQUIRE(order.cycles[1].path_length == 1U && order.cycles[1].path[0] == 5U);
   }
@@ -164,14 +151,14 @@ static void o_test_preferred_edges(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 7U);
 
   if (order.count == 7U) {
-    o_test_nodes_require(order.nodes, expected, 7U, __LINE__);
+    o_test_numbers_require(order.nodes, expected, 7U, "node arrays differ", __LINE__);
   }
 
   O_TEST_REQUIRE(order.cycle_count == 0U);
   O_TEST_REQUIRE(order.dropped_count == 4U);
 
   if (order.dropped_count == 4U) {
-    o_test_nodes_require(order.dropped, dropped, 4U, __LINE__);
+    o_test_numbers_require(order.dropped, dropped, 4U, "node arrays differ", __LINE__);
   }
 }
 
@@ -193,7 +180,7 @@ static void o_test_preferred_edge_closing_a_long_cycle(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 4U);
 
   if (order.count == 4U) {
-    o_test_nodes_require(order.nodes, expected, 4U, __LINE__);
+    o_test_numbers_require(order.nodes, expected, 4U, "node arrays differ", __LINE__);
   }
 
   O_TEST_REQUIRE(order.dropped_count == 1U && order.dropped[0] == 0U);
@@ -350,10 +337,10 @@ static void o_test_successors_and_levels(NexusDataArena *arena) {
   order      = ordo_order_compute(arena, &graph, &options);
   successors = ordo_successor_compute(arena, &graph, &order);
 
-  o_test_nodes_require(successors.offsets, offsets, 8U, __LINE__);
-  o_test_nodes_require(successors.nodes, nodes, 5U, __LINE__);
-  o_test_nodes_require(successors.predecessor_counts, counts, 7U, __LINE__);
-  o_test_nodes_require(ordo_level_compute(arena, &graph, &order), levels, 7U, __LINE__);
+  o_test_numbers_require(successors.offsets, offsets, 8U, "node arrays differ", __LINE__);
+  o_test_numbers_require(successors.nodes, nodes, 5U, "node arrays differ", __LINE__);
+  o_test_numbers_require(successors.predecessor_counts, counts, 7U, "node arrays differ", __LINE__);
+  o_test_numbers_require(ordo_level_compute(arena, &graph, &order), levels, 7U, "node arrays differ", __LINE__);
 }
 
 /*
@@ -910,7 +897,7 @@ static void o_test_running_and_lists(NexusDataArena *arena) {
   order               = ordo_order_compute(arena, &graph, &options);
 
   O_TEST_REQUIRE(order.count == 4U);
-  o_test_nodes_require(order.nodes, grouped, 4U, __LINE__);
+  o_test_numbers_require(order.nodes, grouped, 4U, "node arrays differ", __LINE__);
   O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[0]), "ordered"));
   O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[4]), "unavailable"));
   O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[5]), "blocked"));
@@ -918,7 +905,7 @@ static void o_test_running_and_lists(NexusDataArena *arena) {
   groups = ordo_level_group_compute(arena, &graph, &order);
   O_TEST_REQUIRE(groups.level_count == 3U);
   O_TEST_REQUIRE(groups.offsets[0] == 0U && groups.offsets[1] == 1U && groups.offsets[2] == 3U && groups.offsets[3] == 4U);
-  o_test_nodes_require(groups.nodes, grouped, 4U, __LINE__);
+  o_test_numbers_require(groups.nodes, grouped, 4U, "node arrays differ", __LINE__);
 
   set = ordo_ready_set_create(arena, &graph, &order);
   O_TEST_REQUIRE(ordo_ready_set_take(set, &node) && node == 0U);

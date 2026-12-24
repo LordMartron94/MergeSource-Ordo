@@ -8,4 +8,4 @@ To read it in a browser, run this from the Library's directory and open the addr
 python3 docs/api/serve.py
 ```
 
-- [ordo.h](ordo.md): Ordo orders graphs. Nodes are numbers 0..node_count-1; their meaning stays with the caller.
+- [ordo.h](ordo.md): Ordo orders graphs and solves choices. Nodes and items are numbers; their meaning stays with the caller.

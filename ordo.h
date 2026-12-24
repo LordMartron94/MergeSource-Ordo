@@ -1,14 +1,16 @@
 #pragma once
 
 /*
-Summary: Ordo orders graphs and solves choices. Nodes and items are numbers; their meaning stays with the caller.
+Summary: Ordo orders graphs and solves choices. Nodes and items are numbers; their meaning stays
+  with the caller.
 Description:
-  The caller owns a graph of numbered nodes and edges. ordo_order_compute puts the nodes that can
-  run into one deterministic order and says why each other node was left out. Levels and successors
-  are derived from that order; reachability is read from the graph alone.
-  Apart from that, ordo_solution_compute chooses which of a set of items to take, under constraints
-  between them and ranked wishes, ordo_conflict_compute says why a wish or the whole problem could not be
-  met, and ordo_selection_compute ranks a list of candidates by their traits.
+  The caller owns a graph of numbered nodes and edges. ordo_order_compute puts the nodes that
+  can run into one deterministic order and says why each other node was left out. Levels and
+  successors are derived from that order; reachability is read from the graph alone.
+  Apart from that, ordo_solution_compute chooses which of a set of items to take, under
+  constraints between them and ranked wishes, ordo_conflict_compute says why a wish or the whole
+  problem could not be met, and ordo_selection_compute ranks a list of candidates by their
+  traits.
 Layer: above Nexus.
 */
 
@@ -333,21 +335,26 @@ extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean
 /* SOLVING                                                                    */
 /* -------------------------------------------------------------------------- */
 
-/* Given to ordo_conflict_compute in place of a wish number: explain why the problem is impossible. */
+/* Summary: in place of a wish number, asks ordo_conflict_compute why nothing can be chosen. */
 #define ORDO_INDEX_NONE 0xFFFFFFFFU
 
 /*
-Search steps used when step_limit is 0. Problems shaped like package sets took under 400 at up to 50000 items; a hard
-problem of 4000 items gives up after some seconds at the most.
+Search steps used when step_limit is 0. Problems shaped like package sets took under 400 at up
+to 50000 items; a hard problem of 4000 items gives up after some seconds at the most.
 */
 #define ORDO_STEP_LIMIT_DEFAULT 10000U
 
-/* Summary: some items. An item is a number below the problem's item_count. Ownership: borrowed and only read. */
+/*
+Summary: some items.
+Description: an item is a number below the problem's item_count.
+Ownership: borrowed and only read.
+*/
 typedef struct OrdoItems {
   const uint32 *items;
   uint32        count;
 } OrdoItems;
 
+/* Summary: what a constraint asks of the chosen items. */
 typedef enum OrdoConstraintKind {
   OCK_IMPLIES,    /* if every set in `when` has a chosen item, at least one item of `any` is chosen */
   OCK_AT_MOST_ONE /* at most one item of `any` is chosen, `any` being a set: a repeated item counts once; `when` is unused */
@@ -357,39 +364,41 @@ typedef enum OrdoConstraintKind {
 Summary: one rule about which items are chosen together.
 Description:
   IMPLIES covers:  requirement        when = {{a}},        any = providers of what a needs
-                   incompatibility    when = {setA, setB}, any = what would resolve it (empty: forbidden)
+                   incompatibility    when = {setA, setB}, any = what resolves it (none: forbidden)
                    must be chosen     when_count = 0,      any = {a}
   A set of `when` with no item never has a chosen item, so such a constraint always holds.
 Ownership: borrowed and only read.
 */
-/* The field order is the specified one. */
-typedef struct OrdoConstraint { /* NOLINT(clang-analyzer-optin.performance.Padding) */
+typedef struct OrdoConstraint { /* NOLINT(clang-analyzer-optin.performance.Padding): the specified field order */
   OrdoConstraintKind kind;
   const OrdoItems   *when;
   uint32             when_count;
   OrdoItems          any;
 } OrdoConstraint;
 
+/* Summary: what a wish asks for. */
 typedef enum OrdoWishKind {
   OWK_CHOSEN,    /* index is an item: have it chosen */
   OWK_UNCHOSEN,  /* index is an item: leave it out */
   OWK_CONSTRAINT /* index is a constraint: keep it. A constraint named by a wish may be broken; all others never are */
 } OrdoWishKind;
 
+/* Summary: one thing to grant if it can hold with the constraints and the wishes above it. */
 typedef struct OrdoWish {
   OrdoWishKind kind;
   uint32       index;
 } OrdoWish;
 
 /*
-Summary: items, the constraints between them and the ranked wishes that decide among the answers.
+Summary: items, their constraints and the ranked wishes that decide among the answers.
 Description:
-  Wishes are ranked, first highest: each is granted unless it cannot hold together with the constraints and the
-  granted wishes above it. A broken constraint imposes nothing: to relax a version range, also state the
-  requirement without the range as its own constraint. Then every item not decided yet is left unchosen if
-  possible, tried from the highest number down, so lower numbers win ties.
-  To prefer the newest of several versions without forcing any, wish the older ones OWK_UNCHOSEN, oldest first;
-  this only says which version, so something else must require one.
+  Wishes are ranked, first highest: each is granted unless it cannot hold together with the
+  constraints and the granted wishes above it. A broken constraint imposes nothing: to relax a
+  version range, also state the requirement without the range as its own constraint. Then every
+  item not decided yet is left unchosen if possible, tried from the highest number down, so
+  lower numbers win ties.
+  To prefer the newest of several versions without forcing any, wish the older ones
+  OWK_UNCHOSEN, oldest first; this only says which version, so something else must require one.
   Naming constraint numbers with an enum keeps wishes right when constraints are added.
 Ownership: borrowed and only read.
 */
@@ -401,6 +410,7 @@ typedef struct OrdoProblem {
   const OrdoWish       *wishes; /* may be NULL when wish_count is 0 */
 } OrdoProblem;
 
+/* Summary: how far solving got. */
 typedef enum OrdoSolutionStatus {
   OSS_SOLVED,
   OSS_UNFINISHED, /* every unbreakable constraint holds, but the limit hit before all wishes and items were tried */
@@ -408,13 +418,17 @@ typedef enum OrdoSolutionStatus {
   OSS_GAVE_UP     /* the limit hit before any valid selection was found */
 } OrdoSolutionStatus;
 
+/* Summary: what became of one wish. */
 typedef enum OrdoWishState {
   OWS_GRANTED,
   OWS_REFUSED, /* for OWK_CONSTRAINT: that constraint is broken */
   OWS_UNTRIED  /* OSS_UNFINISHED only; it may hold by chance */
 } OrdoWishState;
 
-/* Summary: the result of ordo_solution_compute. Ownership: every array lives in the arena passed to it. */
+/*
+Summary: the result of ordo_solution_compute.
+Ownership: every array lives in the arena passed to it.
+*/
 typedef struct OrdoSolution {
   OrdoSolutionStatus   status;
   const boolean       *chosen;      /* one per item; NULL when impossible or gave up */
@@ -423,28 +437,31 @@ typedef struct OrdoSolution {
 } OrdoSolution;
 
 /*
-Summary: ordo_solution_compute chooses items that satisfy the constraints and follow the ranked wishes.
+Summary: ordo_solution_compute chooses items by the constraints and the ranked wishes.
 Description:
-  The answer is the one OrdoProblem describes. A step is one dead end the search runs into and learns from: a
-  problem without any takes none, however large. step_limit counts steps, not time, so the same input always gives
-  the same answer. A search that reaches
-  the limit gives OSS_GAVE_UP, or OSS_UNFINISHED once it holds a valid selection; chosen then satisfies every
-  unbreakable constraint and every granted wish, and need not leave out all that it could. Items are left out after
-  the wishes are settled, so an OSS_UNFINISHED solution can have no untried wish.
+  The answer is the one OrdoProblem describes. A step is one dead end the search runs into and
+  learns from: a problem without any takes none, however large. step_limit counts steps, not
+  time, so the same input always gives the same answer. A search that reaches
+  the limit gives OSS_GAVE_UP, or OSS_UNFINISHED once it holds a valid selection; chosen then
+  satisfies every unbreakable constraint and every granted wish, and need not leave out all that
+  it could. Items are left out after the wishes are settled, so an OSS_UNFINISHED solution can
+  have no untried wish.
   Orderings play no part: order the result and solve again if it has a cycle.
 Params:
   step_limit  0: ORDO_STEP_LIMIT_DEFAULT
-Ownership: problem and its arrays are borrowed and only read. The result lives in arena until the caller releases
-  it.
+Returns: the solution.
+Ownership: problem and its arrays are borrowed and only read. The result lives in arena until
+  the caller releases it.
 Errors:
-  A NULL arena or problem, a NULL array with a nonzero count, an unknown constraint or wish kind, an item or
-  constraint number out of range and more than 2^30 items, extra variables of the encoding and wished
-  constraints together are programmer errors (assert). There are no error codes.
+  A NULL arena or problem, a NULL array with a nonzero count, an unknown constraint or wish
+  kind, an item or constraint number out of range and more than 2^30 items, extra variables of
+  the encoding and wished constraints together are programmer errors (assert). There are no
+  error codes.
 Thread-safety: callers synchronize access to the arena; problems may be shared between threads.
-Complexity: exponential in the worst case; step_limit bounds that part. What is left after the dead ends is a few
-  passes over the problem for one shaped like a package set. A problem with too many dead ends for that costs, besides
-  its steps, one pass for each wish and item that the selection at hand does not already meet. What is learned is
-  thinned as it grows.
+Complexity: exponential in the worst case; step_limit bounds that part. What is left after the
+  dead ends is a few passes over the problem for one shaped like a package set. A problem with
+  too many dead ends for that costs, besides its steps, one pass for each wish and item that the
+  selection at hand does not already meet. What is learned is thinned as it grows.
 */
 extern OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *problem, uint64 step_limit);
 
@@ -465,21 +482,25 @@ typedef struct OrdoConflict {
 /*
 Summary: ordo_conflict_compute says why a wish was refused, or why a problem is impossible.
 Description:
-  A reduced conflict clashes, and stops clashing when any one member is dropped. There may be other such sets, and
-  smaller ones; the same input always gives the same one. It costs further solving: the problem is solved again for
-  each part left out on trial, so call it for what will be shown.
+  A reduced conflict clashes, and stops clashing when any one member is dropped. There may be
+  other such sets, and smaller ones; the same input always gives the same one. It costs further
+  solving: the problem is solved again for each part left out on trial, so call it for what will
+  be shown.
 Params:
-  solution    what ordo_solution_compute returned for this same problem, unchanged; that it did is not checked
+  solution    what ordo_solution_compute returned for this same problem, unchanged; that it did
+    is not checked
   wish        the number of a refused wish, or ORDO_INDEX_NONE when the status is OSS_IMPOSSIBLE
   step_limit  counts the steps of all the trials together; 0: ORDO_STEP_LIMIT_DEFAULT
 Returns: the conflict. When the limit is reached it still clashes, and reduced is FALSE.
-Ownership: problem and solution are borrowed and only read. The result lives in arena until the caller releases it.
+Ownership: problem and solution are borrowed and only read. The result lives in arena until the
+  caller releases it.
 Errors:
-  The programmer errors of ordo_solution_compute, a NULL solution, a wish that is not OWS_REFUSED and
-  ORDO_INDEX_NONE for a status other than OSS_IMPOSSIBLE are programmer errors (assert). There are no error codes.
+  The programmer errors of ordo_solution_compute, a NULL solution, a wish that is not
+  OWS_REFUSED and ORDO_INDEX_NONE for a status other than OSS_IMPOSSIBLE are programmer errors
+  (assert). There are no error codes.
 Thread-safety: as ordo_solution_compute.
-Complexity: for a conflict of k members among n constraints and wishes, about k log n trials, each one pass over the
-  problem and a search; step_limit bounds the searches.
+Complexity: for a conflict of k members among n constraints and wishes, about k log n trials,
+  each one pass over the problem and a search; step_limit bounds the searches.
 */
 extern OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProblem *problem, const OrdoSolution *solution, uint32 wish,
                                           uint64 step_limit);
@@ -493,13 +514,16 @@ extern OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProbl
 
 /*
 Summary: a set of traits; a trait is a number the caller defines, below ORDO_TRAIT_CAPACITY.
-Description: a zeroed set is empty. Fill it with ordo_trait_set_add.
+Description:
+  A zeroed set is empty. Fill it with ordo_trait_set_add. It holds its words itself, so that
+  candidates are plain values; NexusDataBitset is a view over words elsewhere, which a const set
+  could only give by casting const away.
 */
 typedef struct OrdoTraitSet {
   uint32 words[4];
 } OrdoTraitSet;
 
-/* Summary: ordo_trait_set_add puts trait in the set. A trait at or above ORDO_TRAIT_CAPACITY asserts, as does a NULL set. */
+/* Summary: ordo_trait_set_add puts trait in the set; asserts on NULL or a trait out of range. */
 static NEXUS_MAYBE_UNUSED void ordo_trait_set_add(OrdoTraitSet *set, uint32 trait) {
   NEXUS_PROGRAM_PRECONDITION(set != NULL, "trait_set_add: set is NULL");
   NEXUS_PROGRAM_PRECONDITION(trait < ORDO_TRAIT_CAPACITY, "trait is outside the set's capacity");
@@ -546,18 +570,21 @@ typedef struct OrdoSelection {
 } OrdoSelection;
 
 /*
-Summary: ordo_selection_compute rejects the candidates that do not meet the requirements and ranks the others.
+Summary: ordo_selection_compute rejects unfit candidates and ranks the others.
 Description:
-  A candidate is admissible when it has every required trait and every metric reaches its minimum. Admissible
-  candidates are ranked by higher primary, then more preferred traits, then higher secondary, then lower number.
-  It needs nothing from solving or ordering.
+  A candidate is admissible when it has every required trait and every metric reaches its
+  minimum. Admissible candidates are ranked by higher primary, then more preferred traits, then
+  higher secondary, then lower number. It needs nothing from solving or ordering.
 Params:
-  candidates  candidate_count of them, numbered by position; may be NULL when candidate_count is 0
+  candidates  candidate_count of them, numbered by position; may be NULL when candidate_count is
+    0
 Returns: the selection.
-Ownership: candidates and requirements are borrowed and only read. The result lives in arena until the caller
-  releases it.
-Errors: a NULL arena or requirements, or NULL candidates with a nonzero count, is a programmer error (asserts).
-Thread-safety: callers synchronize access to the arena; the inputs may be shared between threads.
+Ownership: candidates and requirements are borrowed and only read. The result lives in arena
+  until the caller releases it.
+Errors: a NULL arena or requirements, or NULL candidates with a nonzero count, is a programmer
+  error (asserts).
+Thread-safety: callers synchronize access to the arena; the inputs may be shared between
+  threads.
 Complexity: O(candidate_count).
 */
 extern OrdoSelection ordo_selection_compute(NexusDataArena *arena, const OrdoCandidate *candidates, uint32 candidate_count,

@@ -5,12 +5,18 @@
 #include "./o_internal.h"
 
 /*
-A conflict is shrunk from everything that could take part in the clash. Members are numbered: constraint c is member c,
-wish w is member constraint_count + w. Blocks of members are left out, then ever smaller ones; a block stays out when
-the rest still clashes. The last pass tries each member alone, so what remains needs every one of them.
+A conflict is shrunk from everything that could take part in the clash. Members are numbered:
+constraint c is member c, wish w is member constraint_count + w. Blocks of members are left out,
+then ever smaller ones; a block stays out when the rest still clashes. The last pass tries each
+member alone, so what remains needs every one of them.
 */
 
-/* Whether the kept members, without those of [first, end), and the refused wish can all hold. */
+/* Summary: TRUE when member is kept and not among those of [first, end) left out on trial. */
+static boolean o_conflict_member_stays(const boolean *kept, uint32 member, uint32 first, uint32 end) {
+  return kept[member] && (member < first || member >= end);
+}
+
+/* Summary: whether the kept members outside [first, end) and the refused wish can all hold. */
 static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *kept, uint32 first, uint32 end, uint32 wish, uint64 step_limit,
                                      uint64 *steps) {
   NexusDataArena scratch;
@@ -24,14 +30,12 @@ static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *
   selectors = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)problem->constraint_count * NEXUS_SIZEOF(uint32));
 
   for (c = 0U; c < problem->constraint_count; c++) {
-    selectors[c] = kept[c] && (c < first || c >= end) ? O_VARIABLE_NONE : O_SELECTOR_OMITTED;
+    selectors[c] = o_conflict_member_stays(kept, c, first, end) ? O_VARIABLE_NONE : O_SELECTOR_OMITTED;
   }
 
   /* A wished constraint is stated by its wish. */
   for (w = 0U; w < problem->wish_count; w++) {
-    const uint32 member = problem->constraint_count + w;
-
-    if (problem->wishes[w].kind == OWK_CONSTRAINT && (w == wish || (kept[member] && (member < first || member >= end)))) {
+    if (problem->wishes[w].kind == OWK_CONSTRAINT && (w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end))) {
       selectors[problem->wishes[w].index] = O_VARIABLE_NONE;
     }
   }
@@ -39,9 +43,7 @@ static OSearchResult o_conflict_test(const OrdoProblem *problem, const boolean *
   search = o_problem_search_create(&scratch, problem, selectors);
 
   for (w = 0U; w < problem->wish_count; w++) {
-    const uint32 member = problem->constraint_count + w;
-
-    if (problem->wishes[w].kind != OWK_CONSTRAINT && (w == wish || (kept[member] && (member < first || member >= end)))) {
+    if (problem->wishes[w].kind != OWK_CONSTRAINT && (w == wish || o_conflict_member_stays(kept, problem->constraint_count + w, first, end))) {
       const uint32 literal = o_wish_item_literal(&problem->wishes[w]);
 
       o_search_clause_add(search, &literal, 1U);

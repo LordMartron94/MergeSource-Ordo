@@ -59,8 +59,10 @@ OrdoSelection ordo_selection_compute(NexusDataArena *arena, const OrdoCandidate 
   scratch_keys   = (uint64 *)nexus_data_arena_allocate(&scratch, (uint_large)selection.count * NEXUS_SIZEOF(uint64));
   scratch_values = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)selection.count * NEXUS_SIZEOF(uint32));
 
-  /* The radix sort is stable and ascending: sorting by the last rule first, on complemented keys, puts higher
-     values first and leaves full ties in number order. */
+  /*
+  The radix sort is stable and ascending: sorting by the last rule first, on complemented keys,
+  puts higher values first and leaves full ties in number order.
+  */
   for (i = 0U; i < selection.count; i++) {
     keys[i] = ~candidates[ranked[i]].secondary;
   }

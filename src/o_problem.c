@@ -5,12 +5,15 @@
 #include "./o_internal.h"
 
 /*
-The problem as clauses. The variables are the items first, then one selector per constraint that a selector was asked
-for (true: the constraint must hold), then the helpers the encoding needs.
+The problem as clauses. The variables are the items first, then one selector per constraint that
+a selector was asked for (true: the constraint must hold), then the helpers the encoding needs.
 */
 
 #define O_PROBLEM_VARIABLE_CAPACITY 0x40000000U
-/* Up to this many items, "at most one" is a clause per pair; beyond it, a counter with helper variables. */
+/*
+Up to this many items, "at most one" is a clause per pair; beyond it, a counter with helper
+variables.
+*/
 #define O_PROBLEM_PAIRWISE_CAPACITY 16U
 
 static void o_problem_items_validate(const OrdoItems *items, uint32 item_count) {
@@ -60,8 +63,10 @@ void o_problem_validate(const OrdoProblem *problem) {
   }
 }
 
-/* Summary: the items of an at-most-one constraint without repeats. stamps holds one zero-initialized entry per item. */
+/* Summary: the items of an at-most-one constraint without repeats. */
 static uint32 o_problem_distinct_collect(const OrdoItems *items, uint32 stamp, uint32 *stamps, uint32 *out_items) {
+  /* stamps holds one zero-initialized entry per item. */
+
   uint32 count = 0U;
   uint32 i;
 
@@ -75,8 +80,13 @@ static uint32 o_problem_distinct_collect(const OrdoItems *items, uint32 stamp, u
   return count;
 }
 
-/* selector is the constraint's selector variable, or O_VARIABLE_NONE. literals has room for the longest clause. */
+/* Summary: adds the clause of one implication, behind its selector if it has one. */
 static void o_problem_implies_encode(OSearch *search, const OrdoConstraint *constraint, uint32 selector, uint32 *next_helper, uint32 *literals) {
+  /*
+  selector is the constraint's selector variable, or O_VARIABLE_NONE. literals has room for the
+  longest clause.
+  */
+
   uint32 count = 0U;
   uint32 pair[2];
   uint32 set_index;
@@ -119,11 +129,14 @@ static void o_problem_implies_encode(OSearch *search, const OrdoConstraint *cons
   o_search_clause_add(search, literals, count);
 }
 
-/*
-Few items get a clause per pair. More get a sequential counter: helper k is true once one of the first k + 1 items is
-chosen, and item k + 1 excludes it; only the exclusions depend on the selector.
-*/
+/* Summary: adds the clauses that keep all but one of the items out. */
 static void o_problem_at_most_one_encode(OSearch *search, const uint32 *items, uint32 item_count, uint32 selector, uint32 *next_helper) {
+  /*
+  Few items get a clause per pair. More get a sequential counter: helper k is true once one of
+  the first k + 1 items is chosen, and item k + 1 excludes it; only the exclusions depend on the
+  selector.
+  */
+
   uint32 clause[3];
   uint32 j;
   uint32 k;
