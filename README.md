@@ -43,6 +43,13 @@ nexus_data_arena_release(&arena);
 See [`ordo.h`](./ordo.h) for the interface and its exact rules, [`GLOSSARY.md`](./GLOSSARY.md) for the terms and
 [`examples/`](./examples) for a complete program.
 
+## Choosing one of a list
+
+`ordo_selection_compute` takes candidates with traits and metrics, and the traits you require or prefer and the minimum
+for each metric. It gives the admissible candidates best first: higher primary, then more preferred traits, then higher
+secondary, then lower number. For every candidate it reports the missing traits, the met preferences and the short
+metrics. It needs nothing but an arena.
+
 ## Dependencies and build
 
 On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.

@@ -62,3 +62,20 @@ The **Nodes** a given **Node** requires, directly or not, itself included.
 
 **Dependents**:
 The **Nodes** that require a given **Node**, directly or not, itself included.
+
+## Selection
+
+**Candidate**:
+One of a list to choose from, known to Ordo by its number, its **Traits** and its metrics.
+_Avoid_: Option, provider
+
+**Trait**:
+A yes-or-no property of a **Candidate**, known to Ordo only by its number. It can be required or preferred.
+_Avoid_: Capability, feature, flag
+
+**Metric**:
+A quantity of a **Candidate** that can have a minimum.
+
+**Admissible**:
+Said of a **Candidate** that has every required **Trait** and reaches every minimum. Only these are ranked.
+_Avoid_: Eligible, valid

@@ -11,6 +11,7 @@ add_library(ordo SHARED
     src/o_order.c
     src/o_ready.c
     src/o_reach.c
+    src/o_selection.c
     src/o_successor.c
 )
 add_library(Ordo::Ordo ALIAS ordo)
@@ -31,4 +32,9 @@ if(BUILD_TESTING)
     target_link_libraries(ordo_load_order_example PRIVATE ${ordo_project_options} Ordo::Ordo)
     add_test(NAME ordo_load_order_example COMMAND ordo_load_order_example)
     set_tests_properties(ordo_load_order_example PROPERTIES PASS_REGULAR_EXPRESSION "storage\ncharts\nledger")
+
+    add_executable(ordo_selection_tests tests/o_selection_tests.c)
+    target_link_libraries(ordo_selection_tests PRIVATE ${ordo_project_options} Ordo::Ordo)
+    add_test(NAME ordo_selection_tests COMMAND ordo_selection_tests)
+    set_tests_properties(ordo_selection_tests PROPERTIES TIMEOUT 120)
 endif()

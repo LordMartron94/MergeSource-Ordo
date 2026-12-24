@@ -325,3 +325,82 @@ Errors: a NULL arena, or NULL marks with a node_count above 0, is a programmer e
 Complexity: O(node_count).
 */
 extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean *marks, uint32 node_count);
+
+/* -------------------------------------------------------------------------- */
+/* SELECTION: one of a list, each candidate judged alone.                     */
+/* -------------------------------------------------------------------------- */
+
+#define ORDO_TRAIT_CAPACITY  128U
+#define ORDO_METRIC_CAPACITY 4U
+
+/*
+Summary: a set of traits; a trait is a number the caller defines, below ORDO_TRAIT_CAPACITY.
+Description: a zeroed set is empty. Fill it with ordo_trait_set_add.
+*/
+typedef struct OrdoTraitSet {
+  uint32 words[4];
+} OrdoTraitSet;
+
+/* Summary: ordo_trait_set_add puts trait in the set. A trait at or above ORDO_TRAIT_CAPACITY asserts, as does a NULL set. */
+static NEXUS_MAYBE_UNUSED void ordo_trait_set_add(OrdoTraitSet *set, uint32 trait) {
+  NEXUS_PROGRAM_PRECONDITION(set != NULL, "trait_set_add: set is NULL");
+  NEXUS_PROGRAM_PRECONDITION(trait < ORDO_TRAIT_CAPACITY, "trait is outside the set's capacity");
+
+  set->words[trait / 32U] |= 1U << (trait % 32U);
+}
+
+/* Summary: ordo_trait_set_has says whether trait is in the set. Asserts as ordo_trait_set_add. */
+static NEXUS_MAYBE_UNUSED boolean ordo_trait_set_has(const OrdoTraitSet *set, uint32 trait) {
+  NEXUS_PROGRAM_PRECONDITION(set != NULL, "trait_set_has: set is NULL");
+  NEXUS_PROGRAM_PRECONDITION(trait < ORDO_TRAIT_CAPACITY, "trait is outside the set's capacity");
+
+  return (set->words[trait / 32U] >> (trait % 32U)) & 1U ? TRUE : FALSE;
+}
+
+/* Summary: one of the things to choose from. */
+typedef struct OrdoCandidate {
+  OrdoTraitSet traits;
+  uint64       metrics[ORDO_METRIC_CAPACITY];
+  uint64       primary;   /* higher ranks first */
+  uint64       secondary; /* higher ranks first, after the preferred trait count */
+} OrdoCandidate;
+
+/* Summary: what a candidate must have to be admissible, and what is preferred. */
+typedef struct OrdoRequirements {
+  OrdoTraitSet required;
+  OrdoTraitSet preferred;
+  uint64       metric_minimums[ORDO_METRIC_CAPACITY]; /* 0: none */
+} OrdoRequirements;
+
+/* Summary: how one candidate meets the requirements. */
+typedef struct OrdoAssessment {
+  boolean      admissible;    /* nothing is missing and no metric is short */
+  OrdoTraitSet missing;       /* required traits it lacks */
+  OrdoTraitSet preferred_met; /* preferred traits it has */
+  uint32       short_metrics; /* bit m set: metric m is below its minimum */
+} OrdoAssessment;
+
+/* Summary: the admissible candidates in rank order, and an assessment of every candidate. */
+typedef struct OrdoSelection {
+  const uint32         *ranked;      /* admissible candidate numbers, best first: primary, preferred count, secondary, lower number */
+  uint32                count;       /* 0: none is admissible */
+  const OrdoAssessment *assessments; /* one per candidate, admissible or not */
+} OrdoSelection;
+
+/*
+Summary: ordo_selection_compute rejects the candidates that do not meet the requirements and ranks the others.
+Description:
+  A candidate is admissible when it has every required trait and every metric reaches its minimum. Admissible
+  candidates are ranked by higher primary, then more preferred traits, then higher secondary, then lower number.
+  It needs nothing from solving or ordering.
+Params:
+  candidates  candidate_count of them, numbered by position; may be NULL when candidate_count is 0
+Returns: the selection.
+Ownership: candidates and requirements are borrowed and only read. The result lives in arena until the caller
+  releases it.
+Errors: a NULL arena or requirements, or NULL candidates with a nonzero count, is a programmer error (asserts).
+Thread-safety: callers synchronize access to the arena; the inputs may be shared between threads.
+Complexity: O(candidate_count).
+*/
+extern OrdoSelection ordo_selection_compute(NexusDataArena *arena, const OrdoCandidate *candidates, uint32 candidate_count,
+                                            const OrdoRequirements *requirements);
