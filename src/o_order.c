@@ -77,12 +77,13 @@ static uint32 o_order_components_find(NexusDataArena *scratch, const OrdoGraph *
   uint32  *path;  /* the nodes of the search's current branch */
   uint32  *stack; /* reached nodes whose component is still open */
   boolean *open;
-  uint32   path_length;
-  uint32   stack_length;
-  uint32   visit_count;
-  uint32   component_count;
-  uint32   root;
-  uint32   node;
+
+  uint32 path_length;
+  uint32 stack_length;
+  uint32 visit_count;
+  uint32 component_count;
+  uint32 root;
+  uint32 node;
 
   visit  = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
   lowest = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
@@ -108,7 +109,11 @@ static uint32 o_order_components_find(NexusDataArena *scratch, const OrdoGraph *
     stack[stack_length++] = root;
     open[root]            = TRUE;
 
-    for (; path_length > 0U;) {
+    for (;;) {
+      if (path_length == 0U) {
+        break;
+      }
+
       node = path[path_length - 1U];
 
       if (cursor[node] < outgoing->offsets[node + 1U]) {
@@ -161,39 +166,45 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   NexusDataPriorityQueue *ready;
   OAdjacency              outgoing;
   OrdoOrder               order;
-  OrdoCycle              *cycles;
-  uint32                **members;
-  OrdoNodeState          *states;
-  boolean                *needed;
-  boolean                *kept;
-  uint64                 *preference_keys;
-  uint64                 *scratch_keys;
-  uint32                 *preferences;
-  uint32                 *scratch_preferences;
-  uint32                 *visited;
-  uint32                 *dropped;
-  uint32                  preference_count;
-  uint32                  dropped_count;
-  uint32                 *nodes;
-  uint32                 *causes;
-  uint32                 *via;
-  uint32                 *cycle_of;
-  uint32                 *queue;
-  uint32                 *parent;
-  uint32                 *waiting;
-  uint32                 *component;
-  uint32                 *component_size;
-  uint32                 *component_cycle;
-  boolean                *component_looped;
-  uint32                  component_count;
-  uint32                  node_count;
-  uint32                  cycle_count;
-  uint32                  queue_length;
-  uint32                  count;
-  uint32                  node;
-  uint32                  i;
-  uint32                  c;
-  uint64                  key;
+
+  OrdoCycle     *cycles;
+  uint32       **members;
+  OrdoNodeState *states;
+  boolean       *needed;
+  boolean       *kept;
+
+  uint64 *preference_keys;
+  uint64 *scratch_keys;
+  uint32 *preferences;
+  uint32 *scratch_preferences;
+  uint32 *visited;
+  uint32 *dropped;
+  uint32  preference_count;
+  uint32  dropped_count;
+
+  uint32 *nodes;
+  uint32 *causes;
+  uint32 *via;
+  uint32 *cycle_of;
+  uint32 *queue;
+  uint32 *parent;
+  uint32 *waiting;
+
+  uint32  *component;
+  uint32  *component_size;
+  uint32  *component_cycle;
+  boolean *component_looped;
+  uint32   component_count;
+
+  uint32 node_count;
+  uint32 cycle_count;
+  uint32 queue_length;
+  uint32 count;
+
+  uint32 node;
+  uint32 i;
+  uint32 c;
+  uint64 key;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "order_compute: arena is NULL");
   o_graph_validate(graph);

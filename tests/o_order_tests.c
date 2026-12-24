@@ -525,12 +525,13 @@ static void o_test_case_check(const OTestCase *test, const OrdoOrder *order) {
   boolean       placed[O_TEST_NODE_CAPACITY];
   boolean       tried[O_TEST_EDGE_CAPACITY];
   OrdoNodeState states[O_TEST_NODE_CAPACITY];
-  uint32        dropped_count = 0U;
-  uint32        cycle_count   = 0U;
-  uint32        ordered_count = 0U;
-  uint32        pass;
-  uint32        i;
-  uint32        j;
+
+  uint32 dropped_count = 0U;
+  uint32 cycle_count   = 0U;
+  uint32 ordered_count = 0U;
+  uint32 pass;
+  uint32 i;
+  uint32 j;
 
   for (i = 0U; i < test->node_count; i++) {
     needed[i] = test->wanted[i];
@@ -743,25 +744,27 @@ random ready node each time.
 */
 static void o_test_derived_check(NexusRandomGenerator *generator, NexusDataArena *arena, const OTestCase *test, const OrdoGraph *graph,
                                  const OrdoOrder *order) {
-  boolean        accepted[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
-  boolean        closure[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
-  uint32         levels[O_TEST_NODE_CAPACITY];
-  uint32         waiting[O_TEST_NODE_CAPACITY];
-  uint32         ready[O_TEST_NODE_CAPACITY];
-  boolean        finished[O_TEST_NODE_CAPACITY];
-  boolean        given[O_TEST_NODE_CAPACITY];
+  boolean accepted[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
+  boolean closure[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
+  uint32  levels[O_TEST_NODE_CAPACITY];
+  uint32  waiting[O_TEST_NODE_CAPACITY];
+  uint32  ready[O_TEST_NODE_CAPACITY];
+  boolean finished[O_TEST_NODE_CAPACITY];
+  boolean given[O_TEST_NODE_CAPACITY];
+
   const uint32  *computed_levels;
   const boolean *needs;
   const boolean *dependents;
   OrdoSuccessors successors;
   uint32         given_nodes[O_TEST_NODE_CAPACITY];
-  uint32         given_count    = 0U;
-  uint32         ready_count    = 0U;
-  uint32         finished_count = 0U;
-  uint32         pass;
-  uint32         i;
-  uint32         j;
-  uint32         k;
+
+  uint32 given_count    = 0U;
+  uint32 ready_count    = 0U;
+  uint32 finished_count = 0U;
+  uint32 pass;
+  uint32 i;
+  uint32 j;
+  uint32 k;
 
   for (i = 0U; i < test->node_count; i++) {
     given[i]    = o_test_random(generator, 4U) == 0U ? TRUE : FALSE;
@@ -781,7 +784,10 @@ static void o_test_derived_check(NexusRandomGenerator *generator, NexusDataArena
   for (k = 0U; k < test->edge_count; k++) {
     const OrdoEdge *edge = &test->edges[k];
 
-    for (i = 0U; i < order->dropped_count && order->dropped[i] != k; i++) {
+    for (i = 0U;; i++) {
+      if (i >= order->dropped_count || order->dropped[i] == k) {
+        break;
+      }
     }
 
     if (i == order->dropped_count && order->states[edge->from] == ONS_ORDERED && order->states[edge->to] == ONS_ORDERED) {

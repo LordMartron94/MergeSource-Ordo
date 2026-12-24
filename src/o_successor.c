@@ -8,14 +8,16 @@ OrdoSuccessors ordo_successor_compute(NexusDataArena *arena, const OrdoGraph *gr
   NexusDataArena scratch;
   OrdoSuccessors successors;
   OAdjacency     outgoing;
-  boolean       *dropped;
-  uint32        *offsets;
-  uint32        *nodes;
-  uint32        *predecessor_counts;
-  uint32        *last_predecessor; /* 1 + the node whose list last took this one, 0 before */
-  uint32         count;
-  uint32         node;
-  uint32         i;
+
+  boolean *dropped;
+  uint32  *offsets;
+  uint32  *nodes;
+  uint32  *predecessor_counts;
+  uint32  *last_predecessor; /* 1 + the node whose list last took this one, 0 before */
+
+  uint32 count;
+  uint32 node;
+  uint32 i;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "successor_compute: arena is NULL");
   NEXUS_PROGRAM_PRECONDITION(order != NULL, "successor_compute: order is NULL");

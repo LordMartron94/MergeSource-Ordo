@@ -74,10 +74,12 @@ typedef struct OrdoOrder {
   const uint32        *causes;   /* one per node: the unavailable or cyclic node to blame, else ORDO_NODE_NONE */
   const uint32        *via;      /* one per blocked node: the required node that blocked it, else ORDO_NODE_NONE */
   const uint32        *cycle_of; /* one per node: index into cycles, else ORDO_NODE_NONE */
-  const OrdoCycle     *cycles;   /* by their lowest member */
-  uint32               cycle_count;
-  const uint32        *dropped; /* indices of preferred edges that would have closed a cycle, in the order tried */
-  uint32               dropped_count;
+
+  const OrdoCycle *cycles; /* by their lowest member */
+  uint32           cycle_count;
+
+  const uint32 *dropped; /* indices of preferred edges that would have closed a cycle, in the order tried */
+  uint32        dropped_count;
 } OrdoOrder;
 
 /*

@@ -10,8 +10,13 @@ typedef struct OAdjacency {
   uint32 *edges;
 } OAdjacency;
 
-/* A zeroed array of count elements and one spare. */
-extern void *o_array_allocate(NexusDataArena *arena, uint_large count, uint_large element_size);
+/*
+A zeroed array of count elements and one spare, so the arena is never asked for zero bytes, which a fresh Nexus
+arena refuses; an empty graph still gets its arrays. Kept here because it only works around that for Ordo.
+*/
+static NEXUS_MAYBE_UNUSED void *o_array_allocate(NexusDataArena *arena, uint_large count, uint_large element_size) {
+  return nexus_data_arena_allocate(arena, (count + 1U) * element_size);
+}
 
 /* Asserts the graph's arrays, edge ends and edge kinds. */
 extern void o_graph_validate(const OrdoGraph *graph);

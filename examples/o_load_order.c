@@ -8,12 +8,13 @@ int main(void) {
   const uint32             priorities[4]  = {0U, 0U, 0U, 0U};
   const boolean            unavailable[4] = {FALSE, FALSE, FALSE, TRUE};
   const OrdoEdge           edges[4] = {{0U, 1U, OEK_REQUIRES, 0U}, {0U, 2U, OEK_REQUIRES, 0U}, {2U, 1U, OEK_PREFERS, 0U}, {3U, 2U, OEK_PREFERS, 0U}};
-  NexusDataArena           arena;
-  NexusError              *error;
-  OrdoOrderOptions         options;
-  OrdoGraph                graph;
-  OrdoOrder                order;
-  uint32                   i;
+
+  NexusDataArena   arena;
+  NexusError      *error;
+  OrdoOrderOptions options;
+  OrdoGraph        graph;
+  OrdoOrder        order;
+  uint32           i;
 
   graph.node_count    = 4U;
   graph.priorities    = priorities;

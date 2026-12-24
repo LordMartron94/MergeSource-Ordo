@@ -5,7 +5,6 @@ endif()
 
 add_library(ordo SHARED
     src/o_adjacency.c
-    src/o_array.c
     src/o_graph.c
     src/o_level.c
     src/o_order.c
