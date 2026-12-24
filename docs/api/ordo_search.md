@@ -325,6 +325,8 @@ Every assembly listed since the last ordo_search_tell can be updated, so all tho
 ordo_search_results_get can be, one after another, even as an update takes some off the
 list; one taken off returns when it ranks high enough again. The new measures are compared
 with those of the others as they stand, which the caller has to keep comparable.
+So an assembly may move up into the list with the measures it was told: to have every listed
+one rescored, read the results again and update those not yet done, until none is left.
 
 **Params:**
 
