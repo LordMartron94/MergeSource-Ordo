@@ -52,6 +52,12 @@ typedef struct OsObjective {
   real64  threshold;
 } OsObjective;
 
+typedef struct OsBound {
+  uint32  measure;
+  boolean at_most;
+  real64  value;
+} OsBound;
+
 /* Places being filled: what their items add to each rule, and which items they hold. */
 typedef struct OsPartial {
   uint32  *filled; /* per place */
@@ -74,6 +80,7 @@ struct OrdoSearch {
   uint32 rule_count;
   uint32 measure_count;
   uint32 objective_count;
+  uint32 bound_count;
   uint32 place_count;
   uint32 short_role; /* the first role that allows fewer items than it has places */
 
@@ -83,6 +90,7 @@ struct OrdoSearch {
   OsRule      *rules;
   int32       *weights; /* rule_count per item */
   OsObjective *objectives;
+  OsBound     *bounds;
 
   boolean *allowed; /* item_count per role */
 
@@ -303,6 +311,28 @@ static void os_search_objectives_copy(OrdoSearch *search, NexusDataArena *arena,
   }
 }
 
+static void os_search_bounds_copy(OrdoSearch *search, NexusDataArena *arena, const OrdoSearchProblem *problem) {
+  uint32 bound_at;
+
+  NEXUS_PROGRAM_PRECONDITION(problem->bounds != NULL || problem->bound_count == 0U, "search_create: bounds is NULL");
+
+  search->bound_count = problem->bound_count;
+  search->bounds      = (OsBound *)os_search_allocate(arena, search->bound_count, NEXUS_SIZEOF(OsBound));
+
+  for (bound_at = 0U; bound_at < search->bound_count; bound_at++) {
+    const OrdoSearchBound *given = &problem->bounds[bound_at];
+    OsBound               *bound = &search->bounds[bound_at];
+
+    NEXUS_PROGRAM_PRECONDITION(given->measure < search->measure_count, "search_create: a bound's measure is out of range");
+    NEXUS_PROGRAM_PRECONDITION(given->kind == OSBK_AT_LEAST || given->kind == OSBK_AT_MOST, "search_create: unknown kind of bound");
+    NEXUS_PROGRAM_PRECONDITION(os_search_is_finite(given->value), "search_create: a bound is not finite");
+
+    bound->measure = given->measure;
+    bound->at_most = given->kind == OSBK_AT_MOST ? TRUE : FALSE;
+    bound->value   = given->value;
+  }
+}
+
 /*
 Summary: whether the product over the roles of the ways to pick each role's items on its own is
   at most limit; out_ways is then that product.
@@ -402,7 +432,6 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   }
 
   /* Checked in every build: going on would answer a different question than the one asked. */
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(problem->bound_count == 0U, "search_create: bounds are not supported yet");
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.difference <= 1U, "search_create: a difference above 1 is not supported yet");
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.spread == 0.0, "search_create: spread is not supported yet");
   NEXUS_PROGRAM_PRECONDITION(problem->measure_count > 0U, "search_create: there is no measure");
@@ -419,6 +448,7 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   os_search_roles_copy(search, arena, problem, chosen.seed);
   os_search_rules_copy(search, arena, problem);
   os_search_objectives_copy(search, arena, problem);
+  os_search_bounds_copy(search, arena, problem);
 
   search->enumerate = os_search_ways_within(search, chosen.exhaustive_limit > 0U ? chosen.exhaustive_limit : OS_SEARCH_EXHAUSTIVE_DEFAULT, &ways);
   search->exhausted = search->short_role != ORDO_SEARCH_NONE ? TRUE : FALSE;
@@ -675,11 +705,55 @@ static int64 os_search_goodness(const OsObjective *objective, real64 value) {
   return objective->lower ? -band : band;
 }
 
+/* Summary: by how much value misses the bound: 0 or less when it meets it. */
+static real64 os_search_bound_gap(const OsBound *bound, real64 value) {
+  return bound->at_most ? value - bound->value : bound->value - value;
+}
+
+/*
+Summary: how many bounds the measures miss; out_shortfall adds up by how much, each relative to
+  the size of its bound's value, or absolute when that is 0.
+*/
+static uint32 os_search_missed_count(const OrdoSearch *search, const real64 *measures, real64 *out_shortfall) {
+  uint32 missed = 0U;
+  uint32 bound_at;
+
+  *out_shortfall = 0.0;
+
+  for (bound_at = 0U; bound_at < search->bound_count; bound_at++) {
+    const OsBound *bound = &search->bounds[bound_at];
+    real64         gap   = os_search_bound_gap(bound, measures[bound->measure]);
+    real64         size  = bound->value < 0.0 ? -bound->value : bound->value;
+
+    if (gap > 0.0) {
+      *out_shortfall += size > 0.0 ? gap / size : gap;
+      missed++;
+    }
+  }
+
+  return missed;
+}
+
 /* Summary: whether the first assembly ranks above the second. */
 static boolean os_search_ranks_above(const OrdoSearch *search, const uint32 *assembly, const real64 *measures, const uint32 *other,
                                      const real64 *other_measures) {
+  real64 shortfall;
+  real64 other_shortfall;
+  uint32 missed;
+  uint32 other_missed;
   uint32 objective_at;
   uint32 place;
+
+  missed       = os_search_missed_count(search, measures, &shortfall);
+  other_missed = os_search_missed_count(search, other_measures, &other_shortfall);
+
+  if (missed != other_missed) {
+    return missed < other_missed ? TRUE : FALSE;
+  }
+
+  if (shortfall < other_shortfall || shortfall > other_shortfall) {
+    return shortfall < other_shortfall ? TRUE : FALSE;
+  }
 
   for (objective_at = 0U; objective_at < search->objective_count; objective_at++) {
     const OsObjective *objective = &search->objectives[objective_at];
@@ -1201,7 +1275,10 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
   OrdoSearchResults results;
   uint32           *assemblies;
   real64           *measures;
+  boolean          *missed;
+  real64            shortfall;
   uint32            rank;
+  uint32            bound_at;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "search_results_get: arena is NULL");
   NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_results_get: search is NULL");
@@ -1210,8 +1287,17 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
   assemblies = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->place_count * NEXUS_SIZEOF(uint32));
   measures   = (real64 *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->measure_count * NEXUS_SIZEOF(real64));
 
+  missed = (boolean *)nexus_data_arena_allocate(arena, (uint_large)search->kept_count * search->bound_count * NEXUS_SIZEOF(boolean));
+
   for (rank = 0U; rank < search->kept_count; rank++) {
     uint32 slot = search->kept_order[rank];
+
+    for (bound_at = 0U; bound_at < search->bound_count; bound_at++) {
+      const OsBound *bound = &search->bounds[bound_at];
+      real64         value = search->kept_measures[((uint_large)slot * search->measure_count) + bound->measure];
+
+      missed[((uint_large)rank * search->bound_count) + bound_at] = os_search_bound_gap(bound, value) > 0.0 ? TRUE : FALSE;
+    }
 
     nexus_memory_bytes_copy(&search->kept_assemblies[(uint_large)slot * search->place_count], &assemblies[(uint_large)rank * search->place_count],
                             (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
@@ -1219,19 +1305,33 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
                             (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
   }
 
-  results.count       = search->kept_count;
-  results.place_count = search->place_count;
-  results.assemblies  = assemblies;
-  results.measures    = measures;
-  results.scored      = search->scored;
-  results.short_role  = search->short_role;
-  results.complete    = search->exhausted && search->pending == 0U ? TRUE : FALSE;
+  results.complete = search->exhausted && search->pending == 0U ? TRUE : FALSE;
+  results.count    = search->kept_count;
+  results.status   = results.complete ? OSST_IMPOSSIBLE : OSST_NONE_FOUND;
 
   if (results.count > 0U) {
     results.status = OSST_FOUND;
-  } else {
-    results.status = results.complete ? OSST_IMPOSSIBLE : OSST_NONE_FOUND;
+
+    if (os_search_missed_count(search, measures, &shortfall) > 0U) {
+      results.status = OSST_CLOSEST;
+    }
   }
 
+  /* Once the best meets every bound, only those that do are listed; they rank first. */
+  if (results.status == OSST_FOUND) {
+    for (rank = 1U; rank < results.count; rank++) {
+      if (os_search_missed_count(search, &measures[(uint_large)rank * search->measure_count], &shortfall) > 0U) {
+        results.count = rank;
+        break;
+      }
+    }
+  }
+
+  results.place_count = search->place_count;
+  results.assemblies  = assemblies;
+  results.measures    = measures;
+  results.missed      = missed;
+  results.scored      = search->scored;
+  results.short_role  = search->short_role;
   return results;
 }
