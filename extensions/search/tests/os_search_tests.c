@@ -1078,7 +1078,7 @@ static void os_test_exhaustive_limit(NexusDataArena *arena) {
   OrdoSearchSettings settings = {0};
   OrdoSearchResults  results;
   OrdoSearch        *search;
-  uint32             batch[3];
+  uint32             batch[30];
   uint32             i;
 
   settings.exhaustive_limit = 10U;
