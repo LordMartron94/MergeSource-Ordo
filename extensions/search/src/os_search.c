@@ -12,6 +12,24 @@
 /* The goodness of every value at or beyond its threshold, above that of any band. */
 #define OS_SEARCH_GOOD_ENOUGH ((int64)(~(uint64)0U >> 1U))
 
+/* Assemblies scored without a better one before the climb restarts from the best. */
+#define OS_SEARCH_STALE_MAX 6000U
+/* Places changed to disturb the best. */
+#define OS_SEARCH_DISTURB_PLACES 4U
+/* Tries for an assembly not asked before: first one change from the current one, then
+   disturbed copies of the best, then random ones; after the last the climb gives up. */
+#define OS_SEARCH_NEAR_TRIES      32U
+#define OS_SEARCH_DISTURBED_TRIES 256U
+#define OS_SEARCH_TRIES           1000U
+/* Items looked at to fill empty places: by the climb, and for a start, which is asked once. */
+#define OS_SEARCH_FILL_STEPS  2048U
+#define OS_SEARCH_START_STEPS 1000000U
+/* The assemblies remembered as asked, and the most places they may take together. */
+#define OS_SEARCH_SEEN_MAX    131072U
+#define OS_SEARCH_SEEN_PLACES 1048576U
+/* The climb draws its own numbers, apart from the order the walk tries items in. */
+#define OS_SEARCH_CLIMB_STREAM ((uint64)0x636c696d62000000U)
+
 typedef struct OsRole {
   uint32 *items; /* the allowed items, in the order they are tried */
   uint32  item_count;
@@ -34,7 +52,23 @@ typedef struct OsObjective {
   real64  threshold;
 } OsObjective;
 
+/* Places being filled: what their items add to each rule, and which items they hold. */
+typedef struct OsPartial {
+  uint32  *filled; /* per place */
+  int64   *sums;   /* per rule */
+  boolean *used;   /* per item */
+  uint32   count;  /* places filled */
+} OsPartial;
+
+/* A starting assembly not asked yet. */
+typedef struct OsStart {
+  struct OsStart *next;
+  uint32         *assembly;
+} OsStart;
+
 struct OrdoSearch {
+  NexusDataArena *arena;
+
   uint32 item_count;
   uint32 role_count;
   uint32 rule_count;
@@ -50,17 +84,46 @@ struct OrdoSearch {
   int32       *weights; /* rule_count per item */
   OsObjective *objectives;
 
-  /* The walk over every assembly: the first depth places are filled. */
-  uint32  *cursors; /* per place, the next position of its role's items to try */
-  uint32  *filled;
-  int64   *sums; /* per rule, over the filled places */
-  boolean *used; /* per item */
-  uint32   depth;
+  boolean *allowed; /* item_count per role */
+
+  /* The walk over every assembly: the first walk.count places are filled. */
+  OsPartial walk;
+  uint32   *cursors;    /* per place, the next position of its role's items to try */
+  uint32   *walk_ready; /* the walked assembly as it is asked */
 
   boolean enumerate; /* the ways to fill the roles are within the limit */
   boolean primed;    /* the walk has looked for its first assembly */
-  boolean ready;     /* filled holds an assembly not handed out yet */
-  boolean exhausted;
+  boolean ready;     /* walk_ready holds an assembly not handed out yet */
+  boolean walking;   /* the climb is over and the walk asks the rest */
+  boolean stopped;   /* the climb gave up and no walk follows */
+  boolean exhausted; /* every assembly has been asked */
+
+  /* Filling empty places at random, for the climb and for starts. */
+  OsPartial fill;
+  uint32   *holes;   /* the places to fill */
+  uint32   *offsets; /* per hole, the position of its role's items tried first */
+  uint32   *tries;   /* per hole, the positions tried */
+  uint32   *built;   /* an assembly as it is asked */
+  uint64    random;
+
+  /* The climb: changes are made to current, the best it has reached since it last restarted. */
+  uint32 *current;
+  real64 *current_measures;
+  boolean has_current;
+  boolean current_scored;
+  boolean restart;
+  uint32  stale;      /* assemblies scored since current improved */
+  uint32  climb_from; /* the first of the batch that the climb may move to */
+
+  OsStart *first_start;
+  OsStart *last_start;
+
+  /* The assemblies asked: an open table of numbers into seen_assemblies, plus 1. */
+  uint32 *seen_table;
+  uint32 *seen_assemblies;
+  uint32  seen_mask;
+  uint32  seen_count;
+  uint32  seen_capacity;
 
   uint32 *batch; /* the assemblies of the last ask */
   uint32  pending;
@@ -117,7 +180,8 @@ static void os_search_roles_copy(OrdoSearch *search, NexusDataArena *arena, cons
   NEXUS_PROGRAM_PRECONDITION(problem->roles != NULL && problem->role_count > 0U, "search_create: there is no role");
 
   nexus_random_generator_initialize_splitmix64(&generator, seed);
-  search->roles = (OsRole *)os_search_allocate(arena, problem->role_count, NEXUS_SIZEOF(OsRole));
+  search->roles   = (OsRole *)os_search_allocate(arena, problem->role_count, NEXUS_SIZEOF(OsRole));
+  search->allowed = (boolean *)os_search_allocate(arena, (uint_large)problem->role_count * search->item_count, NEXUS_SIZEOF(boolean));
 
   for (role_at = 0U; role_at < problem->role_count; role_at++) {
     const OrdoSearchRole *given = &problem->roles[role_at];
@@ -138,6 +202,10 @@ static void os_search_roles_copy(OrdoSearch *search, NexusDataArena *arena, cons
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       NEXUS_PROGRAM_PANIC_ERROR(error);
+    }
+
+    for (i = 0U; i < role->item_count; i++) {
+      search->allowed[((uint_large)role_at * search->item_count) + role->items[i]] = TRUE;
     }
 
     places += given->count;
@@ -167,7 +235,6 @@ static void os_search_rules_copy(OrdoSearch *search, NexusDataArena *arena, cons
 
   search->rule_count = problem->rule_count;
   search->rules      = (OsRule *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(OsRule));
-  search->sums       = (int64 *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(int64));
   search->weights    = (int32 *)os_search_allocate(arena, (uint_large)search->item_count * search->rule_count, NEXUS_SIZEOF(int32));
 
   for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
@@ -238,12 +305,14 @@ static void os_search_objectives_copy(OrdoSearch *search, NexusDataArena *arena,
 
 /*
 Summary: whether the product over the roles of the ways to pick each role's items on its own is
-  at most limit.
+  at most limit; out_ways is then that product.
 */
-static boolean os_search_ways_within(const OrdoSearch *search, uint64 limit) {
+static boolean os_search_ways_within(const OrdoSearch *search, uint64 limit, uint64 *out_ways) {
   uint64 ways = 1U;
   uint32 i;
   uint32 role_at;
+
+  *out_ways = 0U;
 
   if (search->short_role != ORDO_SEARCH_NONE) {
     return TRUE;
@@ -278,12 +347,52 @@ static boolean os_search_ways_within(const OrdoSearch *search, uint64 limit) {
     ways *= picks;
   }
 
+  *out_ways = ways;
+
   return ways <= limit ? TRUE : FALSE;
+}
+
+static void os_search_partial_create(const OrdoSearch *search, NexusDataArena *arena, OsPartial *partial) {
+  partial->filled = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  partial->sums   = (int64 *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(int64));
+  partial->used   = (boolean *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(boolean));
+}
+
+/* Summary: room to remember the assemblies asked, no more than there are. */
+static void os_search_seen_create(OrdoSearch *search, NexusDataArena *arena, uint64 ways) {
+  uint32 capacity = OS_SEARCH_SEEN_PLACES / search->place_count;
+  uint32 slots    = 2U;
+
+  if (capacity > OS_SEARCH_SEEN_MAX) {
+    capacity = OS_SEARCH_SEEN_MAX;
+  }
+
+  if (search->enumerate && ways < capacity) {
+    capacity = (uint32)ways;
+  }
+
+  if (capacity == 0U) {
+    capacity = 1U;
+  }
+
+  for (;;) {
+    if (slots >= 2U * capacity) {
+      break;
+    }
+
+    slots *= 2U;
+  }
+
+  search->seen_mask       = slots - 1U;
+  search->seen_capacity   = capacity;
+  search->seen_table      = (uint32 *)os_search_allocate(arena, slots, NEXUS_SIZEOF(uint32));
+  search->seen_assemblies = (uint32 *)os_search_allocate(arena, (uint_large)capacity * search->place_count, NEXUS_SIZEOF(uint32));
 }
 
 OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *problem, const OrdoSearchSettings *settings) {
   OrdoSearchSettings chosen = {0};
   OrdoSearch        *search;
+  uint64             ways = 0U;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "search_create: arena is NULL");
   NEXUS_PROGRAM_PRECONDITION(problem != NULL, "search_create: problem is NULL");
@@ -299,23 +408,35 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   NEXUS_PROGRAM_PRECONDITION(problem->measure_count > 0U, "search_create: there is no measure");
 
   search                = (OrdoSearch *)os_search_allocate(arena, 1U, NEXUS_SIZEOF(OrdoSearch));
+  search->arena         = arena;
   search->item_count    = problem->item_count;
   search->measure_count = problem->measure_count;
   search->short_role    = ORDO_SEARCH_NONE;
   search->keep          = chosen.keep > 0U ? chosen.keep : 1U;
+  search->random        = chosen.seed ^ OS_SEARCH_CLIMB_STREAM;
   search->marks         = (uint8 *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(uint8));
 
   os_search_roles_copy(search, arena, problem, chosen.seed);
   os_search_rules_copy(search, arena, problem);
   os_search_objectives_copy(search, arena, problem);
 
-  search->enumerate = os_search_ways_within(search, chosen.exhaustive_limit > 0U ? chosen.exhaustive_limit : OS_SEARCH_EXHAUSTIVE_DEFAULT);
+  search->enumerate = os_search_ways_within(search, chosen.exhaustive_limit > 0U ? chosen.exhaustive_limit : OS_SEARCH_EXHAUSTIVE_DEFAULT, &ways);
   search->exhausted = search->short_role != ORDO_SEARCH_NONE ? TRUE : FALSE;
 
-  search->cursors = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->filled  = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->used    = (boolean *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(boolean));
-  search->batch   = (uint32 *)os_search_allocate(arena, (uint_large)OS_SEARCH_BATCH_MAX * search->place_count, NEXUS_SIZEOF(uint32));
+  os_search_partial_create(search, arena, &search->walk);
+  os_search_partial_create(search, arena, &search->fill);
+  os_search_seen_create(search, arena, ways);
+
+  search->cursors    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->walk_ready = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->holes      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->offsets    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->tries      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->built      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->current    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->batch      = (uint32 *)os_search_allocate(arena, (uint_large)OS_SEARCH_BATCH_MAX * search->place_count, NEXUS_SIZEOF(uint32));
+
+  search->current_measures = (real64 *)os_search_allocate(arena, search->measure_count, NEXUS_SIZEOF(real64));
 
   search->kept_order      = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
   search->kept_assemblies = (uint32 *)os_search_allocate(arena, (uint_large)search->keep * search->place_count, NEXUS_SIZEOF(uint32));
@@ -325,65 +446,152 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
 }
 
 /* -------------------------------------------------------------------------- */
-/* WALKING EVERY ASSEMBLY                                                      */
+/* FILLING PLACES                                                              */
 /* -------------------------------------------------------------------------- */
 
-/* Summary: empties the last filled place. */
-static void os_search_place_empty(OrdoSearch *search) {
-  uint32 item;
-  uint32 rule_at;
-
-  item               = search->filled[--search->depth];
-  search->used[item] = FALSE;
-
-  for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
-    search->sums[rule_at] -= search->weights[((uint_large)item * search->rule_count) + rule_at];
-  }
+static void os_search_partial_clear(const OrdoSearch *search, OsPartial *partial) {
+  nexus_memory_bytes_clear(partial->sums, (uint_large)search->rule_count * NEXUS_SIZEOF(int64));
+  nexus_memory_bytes_clear(partial->used, (uint_large)search->item_count * NEXUS_SIZEOF(boolean));
+  partial->count = 0U;
 }
 
-/* Summary: fills the next place with item, unless some rule could then no longer be kept. */
-static boolean os_search_place_fill(OrdoSearch *search, uint32 item) {
+/* Summary: counts item into partial, whatever the rules say. */
+static void os_search_item_add(const OrdoSearch *search, OsPartial *partial, uint32 item) {
+  uint32 rule_at;
+
+  for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
+    partial->sums[rule_at] += search->weights[((uint_large)item * search->rule_count) + rule_at];
+  }
+
+  partial->used[item] = TRUE;
+  partial->count++;
+}
+
+static void os_search_item_drop(const OrdoSearch *search, OsPartial *partial, uint32 item) {
+  uint32 rule_at;
+
+  for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
+    partial->sums[rule_at] -= search->weights[((uint_large)item * search->rule_count) + rule_at];
+  }
+
+  partial->used[item] = FALSE;
+  partial->count--;
+}
+
+/* Summary: counts item into one more place, unless some rule could then no longer be kept. */
+static boolean os_search_item_take(const OrdoSearch *search, OsPartial *partial, uint32 item) {
   const int32 *weights   = &search->weights[(uint_large)item * search->rule_count];
-  int64        remaining = (int64)(search->place_count - search->depth - 1U);
+  int64        remaining = (int64)(search->place_count - partial->count - 1U);
   uint32       rule_at;
 
   for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
     const OsRule *rule = &search->rules[rule_at];
-    int64         sum  = search->sums[rule_at] + weights[rule_at];
+    int64         sum  = partial->sums[rule_at] + weights[rule_at];
 
     if (sum + (remaining * rule->lowest_weight) > rule->maximum || sum + (remaining * rule->highest_weight) < rule->minimum) {
       return FALSE;
     }
   }
 
-  for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
-    search->sums[rule_at] += weights[rule_at];
-  }
-
-  search->used[item]              = TRUE;
-  search->filled[search->depth++] = item;
+  os_search_item_add(search, partial, item);
 
   return TRUE;
 }
 
+/* Summary: a number below bound. Its slight bias towards low numbers does not matter here. */
+static uint32 os_search_random_below(OrdoSearch *search, uint32 bound) {
+  return (uint32)(nexus_random_splitmix64_next(&search->random) % bound);
+}
+
 /*
-Summary: moves filled to the next assembly that keeps every rule; FALSE when none is left.
+Summary: fills the first hole_count places of holes in fill, whose other places are counted in.
+Description: backtracks, trying each hole's items from a random one on. FALSE when no filling
+  keeps the rules, or none was found within steps items.
+*/
+static boolean os_search_holes_fill(OrdoSearch *search, uint32 hole_count, uint32 steps) {
+  OsPartial *fill = &search->fill;
+  uint32     hole = 0U;
+  uint32     rule_at;
+
+  if (hole_count == 0U) {
+    for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
+      if (fill->sums[rule_at] < search->rules[rule_at].minimum || fill->sums[rule_at] > search->rules[rule_at].maximum) {
+        return FALSE;
+      }
+    }
+
+    return TRUE;
+  }
+
+  search->offsets[0] = 0U;
+  search->tries[0]   = 0U;
+
+  for (;;) {
+    const OsRole *role = &search->roles[search->place_roles[search->holes[hole]]];
+    uint32        item;
+
+    if (search->tries[hole] == 0U) {
+      search->offsets[hole] = os_search_random_below(search, role->item_count);
+    }
+
+    if (search->tries[hole] == role->item_count) {
+      if (hole == 0U) {
+        return FALSE;
+      }
+
+      hole--;
+      os_search_item_drop(search, fill, fill->filled[search->holes[hole]]);
+      continue;
+    }
+
+    if (steps == 0U) {
+      return FALSE;
+    }
+
+    steps--;
+    item = role->items[(search->offsets[hole] + search->tries[hole]++) % role->item_count];
+
+    if (fill->used[item] || !os_search_item_take(search, fill, item)) {
+      continue;
+    }
+
+    fill->filled[search->holes[hole]] = item;
+
+    if (++hole == hole_count) {
+      return TRUE;
+    }
+
+    search->tries[hole] = 0U;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* WALKING EVERY ASSEMBLY                                                      */
+/* -------------------------------------------------------------------------- */
+
+/* Summary: empties the last place the walk filled. */
+static void os_search_place_empty(OrdoSearch *search) {
+  os_search_item_drop(search, &search->walk, search->walk.filled[search->walk.count - 1U]);
+}
+
+/*
+Summary: moves the walk to the next assembly that keeps every rule; FALSE when none is left.
 Description: within a role the positions rise, so each set of items is met once per way of
   sharing it between the roles.
 */
 static boolean os_search_walk_advance(OrdoSearch *search) {
-  if (search->depth == search->place_count) {
+  if (search->walk.count == search->place_count) {
     os_search_place_empty(search);
   }
 
   for (;;) {
-    const OsRole *role     = &search->roles[search->place_roles[search->depth]];
-    uint32        position = search->cursors[search->depth];
-    uint32        left     = role->first + role->count - search->depth; /* places of the role still empty */
+    const OsRole *role     = &search->roles[search->place_roles[search->walk.count]];
+    uint32        position = search->cursors[search->walk.count];
+    uint32        left     = role->first + role->count - search->walk.count; /* places of the role still empty */
     uint32        item;
 
     if ((uint64)position + left > role->item_count) {
-      if (search->depth == 0U) {
+      if (search->walk.count == 0U) {
         return FALSE;
       }
 
@@ -392,17 +600,19 @@ static boolean os_search_walk_advance(OrdoSearch *search) {
     }
 
     item = role->items[position];
-    search->cursors[search->depth]++;
+    search->cursors[search->walk.count]++;
 
-    if (search->used[item] || !os_search_place_fill(search, item)) {
+    if (search->walk.used[item] || !os_search_item_take(search, &search->walk, item)) {
       continue;
     }
 
-    if (search->depth == search->place_count) {
+    search->walk.filled[search->walk.count - 1U] = item;
+
+    if (search->walk.count == search->place_count) {
       return TRUE;
     }
 
-    search->cursors[search->depth] = left > 1U ? position + 1U : 0U;
+    search->cursors[search->walk.count] = left > 1U ? position + 1U : 0U;
   }
 }
 
@@ -423,11 +633,11 @@ static int32 os_search_item_compare(const void *left, const void *right, void *u
   return a < b ? -1 : 1;
 }
 
-/* Summary: writes filled with the numbers of each role ascending. */
-static void os_search_assembly_write(const OrdoSearch *search, uint32 *out_assembly) {
+/* Summary: writes the places with the numbers of each role ascending. */
+static void os_search_assembly_write(const OrdoSearch *search, const uint32 *places_filled, uint32 *out_assembly) {
   uint32 role_at;
 
-  nexus_memory_bytes_copy(search->filled, out_assembly, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  nexus_memory_bytes_copy(places_filled, out_assembly, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
 
   for (role_at = 0U; role_at < search->role_count; role_at++) {
     NexusDataArray places;
@@ -435,44 +645,6 @@ static void os_search_assembly_write(const OrdoSearch *search, uint32 *out_assem
     places = nexus_data_array_view_create(&out_assembly[search->roles[role_at].first], NEXUS_SIZEOF(uint32), search->roles[role_at].count);
     nexus_data_array_sort(&places, os_search_item_compare, NULL);
   }
-}
-
-uint32 ordo_search_ask(OrdoSearch *search, uint32 *out_assemblies, uint32 capacity) {
-  uint32 count = 0U;
-
-  NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_ask: search is NULL");
-  NEXUS_PROGRAM_PRECONDITION(out_assemblies != NULL, "search_ask: out_assemblies is NULL");
-  NEXUS_PROGRAM_PRECONDITION(capacity > 0U, "search_ask: capacity is 0");
-  NEXUS_PROGRAM_PRECONDITION(search->pending == 0U, "search_ask: the last batch was not told");
-
-  if (!search->enumerate || search->exhausted) {
-    return 0U;
-  }
-
-  if (!search->primed) {
-    search->ready  = os_search_walk_advance(search);
-    search->primed = TRUE;
-  }
-
-  if (capacity > OS_SEARCH_BATCH_MAX) {
-    capacity = OS_SEARCH_BATCH_MAX;
-  }
-
-  /* The walk stays one ahead, so that the batch that ends it is known to be the last. */
-  for (count = 0U; count < capacity; count++) {
-    if (!search->ready) {
-      break;
-    }
-
-    os_search_assembly_write(search, &search->batch[(uint_large)count * search->place_count]);
-    search->ready = os_search_walk_advance(search);
-  }
-
-  nexus_memory_bytes_copy(search->batch, out_assemblies, (uint_large)count * search->place_count * NEXUS_SIZEOF(uint32));
-  search->pending   = count;
-  search->exhausted = search->ready ? FALSE : TRUE;
-
-  return count;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -537,6 +709,368 @@ static boolean os_search_ranks_above(const OrdoSearch *search, const uint32 *ass
 
   return FALSE;
 }
+
+/* -------------------------------------------------------------------------- */
+/* ASSEMBLIES ASKED                                                            */
+/* -------------------------------------------------------------------------- */
+
+/* Summary: the slot of the table that holds the assembly, else the empty one it would take. */
+static uint32 os_search_seen_slot(const OrdoSearch *search, const uint32 *assembly) {
+  uint_large size = (uint_large)search->place_count * NEXUS_SIZEOF(uint32);
+  uint32     slot;
+
+  slot = (uint32)nexus_hash_xxh3_64(assembly, size) & search->seen_mask;
+
+  for (;;) {
+    uint32 number = search->seen_table[slot];
+
+    if (number == 0U || nexus_memory_bytes_equal(&search->seen_assemblies[(uint_large)(number - 1U) * search->place_count], assembly, size)) {
+      break;
+    }
+
+    slot = (slot + 1U) & search->seen_mask;
+  }
+
+  return slot;
+}
+
+static boolean os_search_seen_holds(const OrdoSearch *search, const uint32 *assembly) {
+  return search->seen_table[os_search_seen_slot(search, assembly)] != 0U ? TRUE : FALSE;
+}
+
+/*
+Summary: remembers an assembly not remembered yet. When there is no room left, a search that
+  never walks forgets the others; one that does has room for all the walk must skip.
+*/
+static void os_search_seen_add(OrdoSearch *search, const uint32 *assembly) {
+  if (search->seen_count == search->seen_capacity) {
+    if (search->enumerate) {
+      return;
+    }
+
+    nexus_memory_bytes_clear(search->seen_table, ((uint_large)search->seen_mask + 1U) * NEXUS_SIZEOF(uint32));
+    search->seen_count = 0U;
+  }
+
+  search->seen_table[os_search_seen_slot(search, assembly)] = search->seen_count + 1U;
+  nexus_memory_bytes_copy(assembly, &search->seen_assemblies[(uint_large)search->seen_count * search->place_count],
+                          (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->seen_count++;
+}
+
+/* Summary: advances the walk to an assembly not asked yet, and notes whether one is left. */
+static void os_search_walk_find(OrdoSearch *search) {
+  for (;;) {
+    search->ready = os_search_walk_advance(search);
+
+    if (!search->ready) {
+      break;
+    }
+
+    os_search_assembly_write(search, search->walk.filled, search->walk_ready);
+
+    if (!os_search_seen_holds(search, search->walk_ready)) {
+      break;
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* CLIMBING                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/*
+Summary: writes a copy of base, which keeps every rule, with change_count places filled anew.
+Description: with no base every place is filled. A single place takes another item than it held.
+*/
+static boolean os_search_neighbour(OrdoSearch *search, const uint32 *base, uint32 change_count, uint32 *out_assembly) {
+  OsPartial *fill = &search->fill;
+  uint32     place;
+  uint32     hole;
+
+  if (base == NULL || change_count > search->place_count) {
+    change_count = search->place_count;
+  }
+
+  /* The holes are the start of a shuffle of the places. */
+  for (place = 0U; place < search->place_count; place++) {
+    search->holes[place] = place;
+  }
+
+  for (hole = 0U; hole < change_count; hole++) {
+    uint32 other = hole + os_search_random_below(search, search->place_count - hole);
+
+    place                = search->holes[other];
+    search->holes[other] = search->holes[hole];
+    search->holes[hole]  = place;
+  }
+
+  os_search_partial_clear(search, fill);
+
+  for (hole = change_count; hole < search->place_count; hole++) {
+    place               = search->holes[hole];
+    fill->filled[place] = base[place];
+    os_search_item_add(search, fill, base[place]);
+  }
+
+  if (base != NULL && change_count == 1U) {
+    fill->used[base[search->holes[0]]] = TRUE;
+  }
+
+  if (!os_search_holes_fill(search, change_count, OS_SEARCH_FILL_STEPS)) {
+    return FALSE;
+  }
+
+  os_search_assembly_write(search, fill->filled, out_assembly);
+
+  return TRUE;
+}
+
+/*
+Summary: writes a copy of base with the items of two places of different roles exchanged, which
+  no rule sees; FALSE when the places picked may not exchange them.
+*/
+static boolean os_search_swap(OrdoSearch *search, const uint32 *base, uint32 *out_assembly) {
+  uint32 *filled = search->fill.filled;
+  uint32  first  = os_search_random_below(search, search->place_count);
+  uint32  second = os_search_random_below(search, search->place_count);
+  uint32  first_role;
+  uint32  second_role;
+
+  first_role  = search->place_roles[first];
+  second_role = search->place_roles[second];
+
+  if (first_role == second_role || !search->allowed[((uint_large)first_role * search->item_count) + base[second]] ||
+      !search->allowed[((uint_large)second_role * search->item_count) + base[first]]) {
+    return FALSE;
+  }
+
+  nexus_memory_bytes_copy(base, filled, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  filled[first]  = base[second];
+  filled[second] = base[first];
+  os_search_assembly_write(search, filled, out_assembly);
+
+  return TRUE;
+}
+
+/*
+Summary: moves the climb to a disturbed copy of the best, not yet scored, so that the next
+  scored assembly from batch_index on takes its place.
+*/
+static void os_search_climb_jump(OrdoSearch *search, const uint32 *best, uint32 batch_index) {
+  if (os_search_neighbour(search, best, OS_SEARCH_DISTURB_PLACES, search->built)) {
+    nexus_memory_bytes_copy(search->built, search->current, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+    search->current_scored = FALSE;
+  }
+
+  search->climb_from = batch_index;
+  search->stale      = 0U;
+}
+
+/*
+Summary: writes the next assembly of the climb, one not asked before; FALSE when it gives up.
+Params: batch_index  the place in the batch it is for
+*/
+static boolean os_search_climb_next(OrdoSearch *search, uint32 *out_assembly, uint32 batch_index) {
+  uint_large    size = (uint_large)search->place_count * NEXUS_SIZEOF(uint32);
+  const uint32 *best = NULL;
+  uint32        attempt;
+
+  if (search->kept_count > 0U) {
+    best = &search->kept_assemblies[(uint_large)search->kept_order[0] * search->place_count];
+  }
+
+  if (search->restart && best != NULL) {
+    os_search_climb_jump(search, best, batch_index);
+    search->restart = FALSE;
+  }
+
+  for (attempt = 0U; attempt < OS_SEARCH_TRIES; attempt++) {
+    boolean built;
+
+    /* Every change to the current one that turns up has been asked: move on. */
+    if (attempt == OS_SEARCH_NEAR_TRIES && best != NULL && search->current_scored) {
+      os_search_climb_jump(search, best, batch_index);
+    }
+
+    if (!search->has_current || attempt >= OS_SEARCH_DISTURBED_TRIES) {
+      built = os_search_neighbour(search, NULL, search->place_count, out_assembly);
+    } else if (attempt >= OS_SEARCH_NEAR_TRIES) {
+      built = os_search_neighbour(search, best != NULL ? best : search->current, OS_SEARCH_DISTURB_PLACES, out_assembly);
+    } else if (os_search_random_below(search, 20U) == 0U) {
+      built = os_search_swap(search, search->current, out_assembly);
+    } else {
+      built = os_search_neighbour(search, search->current, os_search_random_below(search, 4U) == 0U ? 2U : 1U, out_assembly);
+    }
+
+    if (!built) {
+      continue;
+    }
+
+    if (!search->has_current) {
+      nexus_memory_bytes_copy(out_assembly, search->current, size);
+      search->has_current = TRUE;
+    }
+
+    if (!os_search_seen_holds(search, out_assembly)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Summary: moves the climb to a scored assembly that ranks above its current one. */
+static void os_search_climb_offer(OrdoSearch *search, const uint32 *assembly, const real64 *measures) {
+  if (search->current_scored && !os_search_ranks_above(search, assembly, measures, search->current, search->current_measures)) {
+    search->stale++;
+
+    return;
+  }
+
+  nexus_memory_bytes_copy(assembly, search->current, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  nexus_memory_bytes_copy(measures, search->current_measures, (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
+  search->has_current    = TRUE;
+  search->current_scored = TRUE;
+  search->stale          = 0U;
+}
+
+/* -------------------------------------------------------------------------- */
+/* STARTS AND ASKING                                                           */
+/* -------------------------------------------------------------------------- */
+
+boolean ordo_search_start_add(OrdoSearch *search, const uint32 *assembly) {
+  OsPartial *fill;
+  OsStart   *start;
+  uint32     hole_count = 0U;
+  uint32     place;
+
+  NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_start_add: search is NULL");
+  NEXUS_PROGRAM_PRECONDITION(assembly != NULL, "search_start_add: assembly is NULL");
+
+  fill = &search->fill;
+  os_search_partial_clear(search, fill);
+
+  for (place = 0U; place < search->place_count; place++) {
+    uint32 item = assembly[place];
+
+    if (item == ORDO_SEARCH_NONE) {
+      search->holes[hole_count++] = place;
+      continue;
+    }
+
+    NEXUS_PROGRAM_PRECONDITION(item < search->item_count, "search_start_add: an item number is out of range");
+
+    if (fill->used[item] || !search->allowed[((uint_large)search->place_roles[place] * search->item_count) + item]) {
+      return FALSE;
+    }
+
+    fill->filled[place] = item;
+    os_search_item_add(search, fill, item);
+  }
+
+  if (search->short_role != ORDO_SEARCH_NONE || !os_search_holes_fill(search, hole_count, OS_SEARCH_START_STEPS)) {
+    return FALSE;
+  }
+
+  start           = (OsStart *)os_search_allocate(search->arena, 1U, NEXUS_SIZEOF(OsStart));
+  start->assembly = (uint32 *)os_search_allocate(search->arena, search->place_count, NEXUS_SIZEOF(uint32));
+  os_search_assembly_write(search, fill->filled, start->assembly);
+
+  if (search->first_start == NULL) {
+    search->first_start = start;
+  } else {
+    search->last_start->next = start;
+  }
+
+  search->last_start = start;
+
+  return TRUE;
+}
+
+uint32 ordo_search_ask(OrdoSearch *search, uint32 *out_assemblies, uint32 capacity) {
+  boolean started = FALSE;
+  uint32  count   = 0U;
+
+  NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_ask: search is NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_assemblies != NULL, "search_ask: out_assemblies is NULL");
+  NEXUS_PROGRAM_PRECONDITION(capacity > 0U, "search_ask: capacity is 0");
+  NEXUS_PROGRAM_PRECONDITION(search->pending == 0U, "search_ask: the last batch was not told");
+
+  /* The walk stays one ahead, so that the batch that ends it is known to be the last. */
+  if (search->enumerate && !search->primed && !search->exhausted) {
+    os_search_walk_find(search);
+    search->primed    = TRUE;
+    search->exhausted = search->ready ? FALSE : TRUE;
+  }
+
+  if (capacity > OS_SEARCH_BATCH_MAX) {
+    capacity = OS_SEARCH_BATCH_MAX;
+  }
+
+  search->climb_from = 0U;
+
+  for (;;) {
+    uint32 *next;
+    boolean full;
+
+    if (count == capacity || search->exhausted) {
+      break;
+    }
+
+    next = &search->batch[(uint_large)count * search->place_count];
+    full = search->enumerate && search->seen_count == search->seen_capacity ? TRUE : FALSE;
+
+    if (search->first_start != NULL && !search->walking && !full) {
+      const uint32 *start = search->first_start->assembly;
+
+      search->first_start = search->first_start->next;
+
+      if (os_search_seen_holds(search, start)) {
+        continue;
+      }
+
+      nexus_memory_bytes_copy(start, next, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+      started         = TRUE;
+      search->stopped = FALSE; /* the climb may find more from here */
+    } else if (search->stopped || (started && !search->current_scored)) {
+      /* The climb sets out from the best start, so it waits for their scores. */
+      break;
+    } else if (search->walking) {
+      nexus_memory_bytes_copy(search->walk_ready, next, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+      os_search_walk_find(search);
+      search->exhausted = search->ready ? FALSE : TRUE;
+      count++;
+      continue;
+    } else if (full || !os_search_climb_next(search, next, count)) {
+      if (search->enumerate) {
+        search->walking = TRUE;
+      } else {
+        search->stopped = TRUE;
+      }
+
+      continue;
+    }
+
+    count++;
+    os_search_seen_add(search, next);
+
+    /* The walk may have been about to ask the same one. */
+    if (search->enumerate && os_search_seen_holds(search, search->walk_ready)) {
+      os_search_walk_find(search);
+      search->exhausted = search->ready ? FALSE : TRUE;
+    }
+  }
+
+  nexus_memory_bytes_copy(search->batch, out_assemblies, (uint_large)count * search->place_count * NEXUS_SIZEOF(uint32));
+  search->pending = count;
+
+  return count;
+}
+
+/* -------------------------------------------------------------------------- */
+/* RESULTS KEPT                                                                */
+/* -------------------------------------------------------------------------- */
 
 /* Summary: whether the kept assembly in slot ranks below this one. */
 static boolean os_search_beats(const OrdoSearch *search, const uint32 *assembly, const real64 *measures, uint32 slot) {
@@ -643,6 +1177,14 @@ boolean ordo_search_tell(OrdoSearch *search, const real64 *measures) {
     if (os_search_offer(search, &search->batch[(uint_large)i * search->place_count], mine)) {
       changed = TRUE;
     }
+
+    if (i >= search->climb_from) {
+      os_search_climb_offer(search, &search->batch[(uint_large)i * search->place_count], mine);
+    }
+  }
+
+  if (search->stale >= OS_SEARCH_STALE_MAX) {
+    search->restart = TRUE;
   }
 
   search->scored += search->pending;

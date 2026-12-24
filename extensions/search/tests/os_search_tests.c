@@ -75,6 +75,10 @@ static void os_test_one_role_finds_the_best(NexusDataArena *arena) {
   }
 }
 
+static const uint32 os_test_pool[20] = {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U};
+
+static const OrdoSearchObjective os_test_highest = {0U, OSD_HIGHER, 0.0, FALSE, 0.0};
+
 /* -------------------------------------------------------------------------- */
 /* BRUTE FORCE                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -388,12 +392,565 @@ static void os_test_matches_brute_force(void) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* RANKING                                                                     */
+/* LARGE PROBLEMS                                                              */
 /* -------------------------------------------------------------------------- */
 
-static const uint32 os_test_pool[20] = {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U};
+#define OS_TEST_TEAM_ITEMS   120
+#define OS_TEST_TEAM_OWNED   60
+#define OS_TEST_TEAM_PLACES  7
+#define OS_TEST_TEAM_NAMES   40
+#define OS_TEST_TEAM_BATCH   64
+#define OS_TEST_TEAM_ASKS    100
+#define OS_TEST_TEAM_NUMBERS (OS_TEST_TEAM_ASKS * OS_TEST_TEAM_BATCH * OS_TEST_TEAM_PLACES)
 
-static const OrdoSearchObjective os_test_highest = {0U, OSD_HIGHER, 0.0, FALSE, 0.0};
+/* A leader, five subs and a friend; at most one of each name among them; two measures. */
+typedef struct OsTestTeam {
+  OrdoSearchRole      roles[3];
+  OrdoSearchRule      rules[OS_TEST_TEAM_NAMES];
+  OrdoSearchObjective objectives[2];
+  OrdoSearchProblem   problem;
+
+  uint32 owned[OS_TEST_TEAM_OWNED];
+  uint32 friends[OS_TEST_TEAM_ITEMS - OS_TEST_TEAM_OWNED];
+  uint32 named[OS_TEST_TEAM_NAMES][3];
+} OsTestTeam;
+
+static void os_test_team_build(OsTestTeam *test) {
+  uint32 i;
+
+  nexus_memory_bytes_clear(test, NEXUS_SIZEOF(*test));
+
+  for (i = 0U; i < OS_TEST_TEAM_OWNED; i++) {
+    test->owned[i]   = i;
+    test->friends[i] = OS_TEST_TEAM_OWNED + i;
+  }
+
+  test->roles[0].allowed.items = test->owned;
+  test->roles[0].allowed.count = OS_TEST_TEAM_OWNED;
+  test->roles[0].count         = 1U;
+  test->roles[1]               = test->roles[0];
+  test->roles[1].count         = 5U;
+  test->roles[2].allowed.items = test->friends;
+  test->roles[2].allowed.count = OS_TEST_TEAM_ITEMS - OS_TEST_TEAM_OWNED;
+  test->roles[2].count         = 1U;
+
+  for (i = 0U; i < OS_TEST_TEAM_OWNED; i++) {
+    OrdoSearchRule *rule = &test->rules[i % OS_TEST_TEAM_NAMES];
+
+    test->named[i % OS_TEST_TEAM_NAMES][rule->items.count++] = i;
+    rule->items.items                                        = test->named[i % OS_TEST_TEAM_NAMES];
+    rule->minimum                                            = ORDO_SEARCH_NO_MINIMUM;
+    rule->maximum                                            = 1;
+  }
+
+  test->objectives[0].measure   = 0U;
+  test->objectives[1].measure   = 1U;
+  test->objectives[1].direction = OSD_LOWER;
+
+  test->problem.item_count      = OS_TEST_TEAM_ITEMS;
+  test->problem.roles           = test->roles;
+  test->problem.role_count      = 3U;
+  test->problem.rules           = test->rules;
+  test->problem.rule_count      = OS_TEST_TEAM_NAMES;
+  test->problem.measure_count   = 2U;
+  test->problem.objectives      = test->objectives;
+  test->problem.objective_count = 2U;
+}
+
+static void os_test_team_score(const uint32 *assembly, real64 *out_measures) {
+  uint32 i;
+  uint32 j;
+
+  out_measures[0] = 0.0;
+  out_measures[1] = 0.0;
+
+  for (i = 0U; i < OS_TEST_TEAM_PLACES; i++) {
+    out_measures[0] += (real64)((assembly[i] * 37U) % 101U);
+    out_measures[1] += (real64)((assembly[i] * 11U) % 13U);
+
+    for (j = 0U; j < i; j++) {
+      out_measures[0] += ((assembly[i] * 7U) + (assembly[j] * 7U)) % 23U == 0U ? 40.0 : 0.0;
+    }
+  }
+}
+
+/* Summary: runs a set number of batches and writes every assembly asked; returns how many. */
+static uint32 os_test_team_run(NexusDataArena *arena, const OsTestTeam *test, uint64 seed, uint32 *out_asked, uint32 *out_best) {
+  OrdoSearchSettings settings = {0};
+  real64             measures[OS_TEST_TEAM_BATCH * 2];
+  OrdoSearch        *search;
+  OrdoSearchResults  results;
+  uint32             asked = 0U;
+  uint32             ask;
+  uint32             count;
+  uint32             i;
+
+  settings.seed = seed;
+  search        = ordo_search_create(arena, &test->problem, &settings);
+
+  for (ask = 0U; ask < OS_TEST_TEAM_ASKS; ask++) {
+    uint32 *batch = &out_asked[(size_t)asked * OS_TEST_TEAM_PLACES];
+
+    count = ordo_search_ask(search, batch, OS_TEST_TEAM_BATCH);
+
+    if (count == 0U) {
+      break;
+    }
+
+    for (i = 0U; i < count; i++) {
+      os_test_team_score(&batch[(size_t)i * OS_TEST_TEAM_PLACES], &measures[(size_t)i * 2U]);
+    }
+
+    (void)ordo_search_tell(search, measures);
+    asked += count;
+  }
+
+  results = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.status == OSST_FOUND && !results.complete && results.count == 1U && results.scored == asked);
+
+  if (results.count == 1U) {
+    nexus_memory_bytes_copy(results.assemblies, out_best, OS_TEST_TEAM_PLACES * NEXUS_SIZEOF(uint32));
+  }
+
+  return asked;
+}
+
+static void os_test_large_repeats(NexusDataArena *arena) {
+  static uint32 first[OS_TEST_TEAM_NUMBERS];
+  static uint32 again[OS_TEST_TEAM_NUMBERS];
+  static uint32 other[OS_TEST_TEAM_NUMBERS];
+  OsTestTeam    test;
+  uint32        best[3][OS_TEST_TEAM_PLACES];
+  uint32        asked;
+
+  os_test_team_build(&test);
+  asked = os_test_team_run(arena, &test, 5U, first, best[0]);
+
+  O_TEST_REQUIRE(asked > OS_TEST_TEAM_ASKS * OS_TEST_TEAM_BATCH / 2U);
+  O_TEST_REQUIRE(os_test_team_run(arena, &test, 5U, again, best[1]) == asked);
+  (void)os_test_team_run(arena, &test, 6U, other, best[2]);
+
+  o_test_numbers_require(again, first, asked * OS_TEST_TEAM_PLACES, "one seed, two runs", __LINE__);
+  o_test_numbers_require(best[1], best[0], OS_TEST_TEAM_PLACES, "one seed, two results", __LINE__);
+  O_TEST_REQUIRE(!nexus_memory_bytes_equal(first, other, OS_TEST_TEAM_PLACES * NEXUS_SIZEOF(uint32) * OS_TEST_TEAM_BATCH));
+}
+
+/* -------------------------------------------------------------------------- */
+/* MID-SIZED PROBLEMS                                                          */
+/* -------------------------------------------------------------------------- */
+
+#define OS_TEST_MID_ITEMS  30
+#define OS_TEST_MID_PLACES 5
+#define OS_TEST_MID_GROUP  3
+#define OS_TEST_MID_RULES  ((OS_TEST_MID_ITEMS / OS_TEST_MID_GROUP) + 1)
+#define OS_TEST_MID_WAYS   142506U   /* 30 choose 5 */
+#define OS_TEST_MID_CODES  24300000U /* 30^5 */
+
+/*
+Five of thirty items, at most one of each group of three, under a budget. The one measure adds
+a value per item and a larger one per pair, so that the best is not a sum of good items.
+*/
+typedef struct OsTestMid {
+  OrdoSearchRole    role;
+  OrdoSearchRule    rules[OS_TEST_MID_RULES];
+  OrdoSearchProblem problem;
+
+  uint32 items[OS_TEST_MID_ITEMS];
+  int32  prices[OS_TEST_MID_ITEMS];
+  int32  values[OS_TEST_MID_ITEMS];
+  int32  pairs[OS_TEST_MID_ITEMS][OS_TEST_MID_ITEMS];
+} OsTestMid;
+
+static void os_test_mid_build(OsTestMid *test, NexusRandomGenerator *generator) {
+  uint32 i;
+  uint32 j;
+
+  nexus_memory_bytes_clear(test, NEXUS_SIZEOF(*test));
+
+  for (i = 0U; i < OS_TEST_MID_ITEMS; i++) {
+    OrdoSearchRule *rule = &test->rules[i / OS_TEST_MID_GROUP];
+
+    test->items[i]  = i;
+    test->prices[i] = (int32)o_test_random(generator, 100U);
+    test->values[i] = (int32)o_test_random(generator, 100U);
+
+    if (rule->items.count++ == 0U) {
+      rule->items.items = &test->items[i];
+    }
+
+    rule->minimum = ORDO_SEARCH_NO_MINIMUM;
+    rule->maximum = 1;
+
+    for (j = 0U; j < i; j++) {
+      test->pairs[i][j] = o_test_random(generator, 8U) == 0U ? (int32)o_test_random(generator, 200U) : 0;
+    }
+  }
+
+  test->rules[OS_TEST_MID_RULES - 1].items.items = test->items;
+  test->rules[OS_TEST_MID_RULES - 1].items.count = OS_TEST_MID_ITEMS;
+  test->rules[OS_TEST_MID_RULES - 1].weights     = test->prices;
+  test->rules[OS_TEST_MID_RULES - 1].minimum     = ORDO_SEARCH_NO_MINIMUM;
+  test->rules[OS_TEST_MID_RULES - 1].maximum     = 220;
+
+  test->role.allowed.items = test->items;
+  test->role.allowed.count = OS_TEST_MID_ITEMS;
+  test->role.count         = OS_TEST_MID_PLACES;
+
+  test->problem.item_count      = OS_TEST_MID_ITEMS;
+  test->problem.roles           = &test->role;
+  test->problem.role_count      = 1U;
+  test->problem.rules           = test->rules;
+  test->problem.rule_count      = OS_TEST_MID_RULES;
+  test->problem.measure_count   = 1U;
+  test->problem.objectives      = &os_test_highest;
+  test->problem.objective_count = 1U;
+}
+
+/* Summary: whether the ascending assembly keeps the groups and the budget. */
+static boolean os_test_mid_admits(const OsTestMid *test, const uint32 *assembly) {
+  int32  price = 0;
+  uint32 i;
+
+  for (i = 0U; i < OS_TEST_MID_PLACES; i++) {
+    price += test->prices[assembly[i]];
+
+    if (i > 0U && (assembly[i - 1U] >= assembly[i] || assembly[i - 1U] / OS_TEST_MID_GROUP == assembly[i] / OS_TEST_MID_GROUP)) {
+      return FALSE;
+    }
+  }
+
+  return price <= 220 ? TRUE : FALSE;
+}
+
+static real64 os_test_mid_score(const OsTestMid *test, const uint32 *assembly) {
+  int32  sum = 0;
+  uint32 i;
+  uint32 j;
+
+  for (i = 0U; i < OS_TEST_MID_PLACES; i++) {
+    sum += test->values[assembly[i]];
+
+    for (j = 0U; j < i; j++) {
+      sum += test->pairs[assembly[i]][assembly[j]];
+    }
+  }
+
+  return (real64)sum;
+}
+
+/* Summary: how many assemblies keep the rules, and the highest score among them. */
+static uint32 os_test_mid_brute_force(const OsTestMid *test, real64 *out_best) {
+  uint32 assembly[OS_TEST_MID_PLACES] = {0U, 1U, 2U, 3U, 4U};
+  uint32 count                        = 0U;
+  uint32 place;
+  uint32 i;
+
+  *out_best = 0.0;
+
+  for (;;) {
+    if (os_test_mid_admits(test, assembly)) {
+      real64 score = os_test_mid_score(test, assembly);
+
+      count++;
+
+      if (score > *out_best) {
+        *out_best = score;
+      }
+    }
+
+    for (place = OS_TEST_MID_PLACES; place > 0U; place--) {
+      if (assembly[place - 1U] < OS_TEST_MID_ITEMS - OS_TEST_MID_PLACES + place - 1U) {
+        break;
+      }
+    }
+
+    if (place == 0U) {
+      break;
+    }
+
+    assembly[place - 1U]++;
+
+    for (i = place; i < OS_TEST_MID_PLACES; i++) {
+      assembly[i] = assembly[i - 1U] + 1U;
+    }
+  }
+
+  return count;
+}
+
+static void os_test_climb_reaches_the_best(NexusDataArena *arena) {
+  OsTestMid            test;
+  NexusRandomGenerator generator;
+  OrdoSearchSettings   settings = {0};
+  uint32               round;
+  uint32               i;
+
+  nexus_random_generator_initialize_splitmix64(&generator, 427U);
+  settings.exhaustive_limit = 1U;
+
+  for (round = 0U; round < 8U; round++) {
+    uint32            batch[64 * OS_TEST_MID_PLACES];
+    real64            measures[64];
+    real64            best;
+    OrdoSearch       *search;
+    OrdoSearchResults results;
+    uint32            valid;
+    uint32            asked = 0U;
+    uint32            count;
+
+    os_test_mid_build(&test, &generator);
+    valid         = os_test_mid_brute_force(&test, &best);
+    settings.seed = round;
+    search        = ordo_search_create(arena, &test.problem, &settings);
+
+    for (;;) {
+      count = ordo_search_ask(search, batch, 64U);
+
+      /* A tenth of the ways to pick: drawing at random would miss the best in some round. */
+      if (count == 0U || asked >= OS_TEST_MID_WAYS / 10U) {
+        break;
+      }
+
+      for (i = 0U; i < count; i++) {
+        O_TEST_REQUIRE(os_test_mid_admits(&test, &batch[(size_t)i * OS_TEST_MID_PLACES]));
+        measures[i] = os_test_mid_score(&test, &batch[(size_t)i * OS_TEST_MID_PLACES]);
+      }
+
+      asked += count;
+      (void)ordo_search_tell(search, measures);
+    }
+
+    results = ordo_search_results_get(arena, search);
+
+    O_TEST_REQUIRE(valid > 0U && results.count == 1U && !results.complete);
+    O_TEST_REQUIRE(results.count == 1U && results.measures[0] >= best && results.measures[0] <= best);
+  }
+}
+
+/* More ways than the search remembers, so that the climb hands over to the walk midway. */
+static void os_test_climb_then_every_other(NexusDataArena *arena) {
+  OsTestMid            test;
+  NexusRandomGenerator generator;
+  OrdoSearch          *search;
+  OrdoSearchResults    results;
+  uint8               *taken;
+
+  uint32 batch[64 * OS_TEST_MID_PLACES];
+  real64 measures[64];
+  real64 best;
+
+  uint32 valid;
+  uint32 asked    = 0U;
+  uint32 repeated = 0U;
+  uint32 count;
+  uint32 i;
+
+  nexus_random_generator_initialize_splitmix64(&generator, 7U);
+  os_test_mid_build(&test, &generator);
+  test.problem.rule_count = 0U;
+  valid                   = OS_TEST_MID_WAYS;
+  taken                   = (uint8 *)nexus_data_arena_allocate(arena, OS_TEST_MID_CODES);
+  nexus_memory_bytes_clear(taken, OS_TEST_MID_CODES);
+  search = ordo_search_create(arena, &test.problem, NULL);
+
+  for (;;) {
+    count = ordo_search_ask(search, batch, 64U);
+
+    if (count == 0U) {
+      break;
+    }
+
+    for (i = 0U; i < count; i++) {
+      const uint32 *assembly = &batch[(size_t)i * OS_TEST_MID_PLACES];
+      uint32        code     = 0U;
+      uint32        place;
+
+      for (place = 0U; place < OS_TEST_MID_PLACES; place++) {
+        code = (code * OS_TEST_MID_ITEMS) + assembly[place];
+      }
+
+      repeated += taken[code];
+      taken[code] = 1U;
+      measures[i] = os_test_mid_score(&test, assembly);
+    }
+
+    asked += count;
+    (void)ordo_search_tell(search, measures);
+  }
+
+  results = ordo_search_results_get(arena, search);
+  best    = results.count == 1U ? results.measures[0] : 0.0;
+
+  O_TEST_REQUIRE(asked == valid && repeated == 0U);
+  O_TEST_REQUIRE(results.complete && results.scored == valid && best > 0.0);
+}
+
+/* -------------------------------------------------------------------------- */
+/* STARTS AND GIVING UP                                                        */
+/* -------------------------------------------------------------------------- */
+
+#define OS_TEST_NONE ORDO_SEARCH_NONE
+
+/* Summary: whether the assembly holds the items of a team problem's roles, no name twice. */
+static boolean os_test_team_admits(const uint32 *assembly) {
+  uint32 i;
+  uint32 j;
+
+  for (i = 0U; i < OS_TEST_TEAM_PLACES; i++) {
+    if (assembly[i] >= OS_TEST_TEAM_ITEMS || (assembly[i] >= OS_TEST_TEAM_OWNED) != (i == OS_TEST_TEAM_PLACES - 1U)) {
+      return FALSE;
+    }
+
+    for (j = 0U; j < i; j++) {
+      if (assembly[i] < OS_TEST_TEAM_OWNED && assembly[i] % OS_TEST_TEAM_NAMES == assembly[j] % OS_TEST_TEAM_NAMES) {
+        return FALSE;
+      }
+    }
+  }
+
+  return TRUE;
+}
+
+static void os_test_starts_are_asked_first(NexusDataArena *arena) {
+  /* Given in any order within a role; 0 and 40 share a name. */
+  static const uint32 whole[OS_TEST_TEAM_PLACES]      = {9U, 5U, 4U, 3U, 2U, 1U, 70U};
+  static const uint32 sorted[OS_TEST_TEAM_PLACES]     = {9U, 1U, 2U, 3U, 4U, 5U, 70U};
+  static const uint32 gaps[OS_TEST_TEAM_PLACES]       = {OS_TEST_NONE, 8U, OS_TEST_NONE, 6U, OS_TEST_NONE, 7U, OS_TEST_NONE};
+  static const uint32 refused[3][OS_TEST_TEAM_PLACES] = {
+      {9U, 9U, 2U, 3U, 4U, 5U, 70U},                     /* one item twice */
+      {70U, 1U, 2U, 3U, 4U, 5U, 71U},                    /* an item its role does not allow */
+      {0U, 40U, 2U, OS_TEST_NONE, OS_TEST_NONE, 5U, 70U} /* two of one name */
+  };
+  OsTestTeam  test;
+  OrdoSearch *search;
+  uint32      batch[16 * OS_TEST_TEAM_PLACES];
+  real64      measures[32];
+  uint32      held = 0U;
+  uint32      count;
+  uint32      i;
+
+  os_test_team_build(&test);
+  search = ordo_search_create(arena, &test.problem, NULL);
+
+  for (i = 0U; i < 3U; i++) {
+    O_TEST_REQUIRE(!ordo_search_start_add(search, refused[i]));
+  }
+
+  O_TEST_REQUIRE(ordo_search_start_add(search, whole));
+  O_TEST_REQUIRE(ordo_search_start_add(search, gaps));
+  count = ordo_search_ask(search, batch, 16U);
+
+  /* The starts alone: the climb waits for their scores. */
+  O_TEST_REQUIRE(count == 2U);
+  o_test_numbers_require(batch, sorted, OS_TEST_TEAM_PLACES, "the whole start differs", __LINE__);
+  O_TEST_REQUIRE(os_test_team_admits(&batch[OS_TEST_TEAM_PLACES]));
+
+  for (i = 1U; i < 6U; i++) {
+    uint32 item = batch[OS_TEST_TEAM_PLACES + i];
+
+    held += item >= 6U && item <= 8U ? 1U : 0U;
+  }
+
+  O_TEST_REQUIRE(held == 3U);
+
+  for (i = 0U; i < count; i++) {
+    os_test_team_score(&batch[(size_t)i * OS_TEST_TEAM_PLACES], &measures[(size_t)i * 2U]);
+  }
+
+  (void)ordo_search_tell(search, measures);
+  O_TEST_REQUIRE(ordo_search_ask(search, batch, 16U) == 16U);
+}
+
+/* A start whose empty places cannot mend it, and one added to a search that tries everything. */
+static void os_test_starts_and_rules(NexusDataArena *arena) {
+  static const int32             prices[5]  = {5, 4, 3, 2, 1};
+  static const OrdoSearchRole    role       = {{os_test_pool, 5U}, 3U};
+  static const OrdoSearchRule    budget     = {{os_test_pool, 5U}, prices, ORDO_SEARCH_NO_MINIMUM, 9};
+  static const OrdoSearchProblem problem    = {5U, &role, 1U, &budget, 1U, 1U, &os_test_highest, 1U, NULL, 0U};
+  static const uint32            over[3]    = {0U, 1U, OS_TEST_NONE}; /* 9, and nothing is free */
+  static const uint32            dearest[3] = {2U, 0U, 3U};           /* 10 */
+  static const uint32            fits[3]    = {4U, 3U, 2U};
+  static const uint32            sorted[3]  = {2U, 3U, 4U};
+
+  OrdoSearch       *search;
+  OrdoSearchResults results;
+  uint32            batch[30];
+  real64            measures[10];
+  uint32            asked;
+  uint32            met = 0U;
+  uint32            i;
+
+  search = ordo_search_create(arena, &problem, NULL);
+
+  O_TEST_REQUIRE(!ordo_search_start_add(search, over));
+  O_TEST_REQUIRE(!ordo_search_start_add(search, dearest));
+  O_TEST_REQUIRE(ordo_search_start_add(search, fits));
+  O_TEST_REQUIRE(ordo_search_start_add(search, fits));
+
+  asked = ordo_search_ask(search, batch, 10U);
+
+  for (i = 0U; i < asked; i++) {
+    met += batch[(size_t)i * 3U] == 2U && batch[((size_t)i * 3U) + 1U] == 3U && batch[((size_t)i * 3U) + 2U] == 4U ? 1U : 0U;
+    os_test_sum_score(&batch[(size_t)i * 3U], 3U, &measures[i]);
+  }
+
+  o_test_numbers_require(batch, sorted, 3U, "the start is not first", __LINE__);
+  O_TEST_REQUIRE(met == 1U);
+  (void)ordo_search_tell(search, measures);
+  asked += (uint32)os_test_run(search, os_test_sum_score, 3U, 1U);
+  results = ordo_search_results_get(arena, search);
+
+  /* Ten picks, of which {0 1 2}, {0 1 3}, {0 1 4} and {0 2 3} are over the budget. */
+  O_TEST_REQUIRE(asked == 6U && results.complete && results.scored == 6U);
+}
+
+/* Weights of 2 never add up to 3, which only trying shows. */
+static void os_test_gives_up(NexusDataArena *arena) {
+  static const int32             twos[20] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+  static const OrdoSearchRole    role     = {{os_test_pool, 20U}, 10U};
+  static const OrdoSearchRule    rules[2] = {{{os_test_pool, 20U}, twos, 19, 19}, {{os_test_pool, 1U}, NULL, 1, 0}};
+  static const OrdoSearchProblem odd      = {20U, &role, 1U, &rules[0], 1U, 1U, &os_test_highest, 1U, NULL, 0U};
+  static const OrdoSearchProblem torn     = {20U, &role, 1U, &rules[1], 1U, 1U, &os_test_highest, 1U, NULL, 0U};
+
+  OrdoSearchSettings settings = {0};
+  uint32             empty[10];
+  uint32             batch[10];
+  uint32             i;
+
+  settings.exhaustive_limit = 1U;
+
+  for (i = 0U; i < 10U; i++) {
+    empty[i] = OS_TEST_NONE;
+  }
+
+  for (i = 0U; i < 2U; i++) {
+    OrdoSearch       *search = ordo_search_create(arena, i == 0U ? &odd : &torn, &settings);
+    OrdoSearchResults results;
+
+    O_TEST_REQUIRE(!ordo_search_start_add(search, empty));
+    O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
+    O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
+    results = ordo_search_results_get(arena, search);
+    O_TEST_REQUIRE(results.status == OSST_NONE_FOUND && !results.complete && results.scored == 0U);
+  }
+
+  /* A start that was already asked does not revive a search that asked everything it found. */
+  {
+    static const OrdoSearchRole    three    = {{os_test_pool, 3U}, 2U};
+    static const OrdoSearchProblem tiny     = {3U, &three, 1U, NULL, 0U, 1U, &os_test_highest, 1U, NULL, 0U};
+    static const uint32            again[2] = {0U, 1U};
+
+    OrdoSearch *search = ordo_search_create(arena, &tiny, &settings);
+
+    O_TEST_REQUIRE(os_test_run(search, os_test_sum_score, 2U, 1U) == 3U);
+    O_TEST_REQUIRE(ordo_search_start_add(search, again));
+    O_TEST_REQUIRE(ordo_search_ask(search, batch, 4U) == 0U);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* RANKING                                                                     */
+/* -------------------------------------------------------------------------- */
 
 /* Summary: ranks items 0 .. count - 1, each with two measures, and requires the expected order. */
 static void os_test_order_require(NexusDataArena *arena, const OrdoSearchObjective *objectives, const real64 *table, uint32 count,
@@ -521,18 +1078,19 @@ static void os_test_exhaustive_limit(NexusDataArena *arena) {
   OrdoSearchSettings settings = {0};
   OrdoSearchResults  results;
   OrdoSearch        *search;
-  uint32             batch[30];
+  uint32             batch[3];
   uint32             i;
 
   settings.exhaustive_limit = 10U;
   O_TEST_REQUIRE(os_test_run(ordo_search_create(arena, &problem, &settings), os_test_sum_score, 3U, 1U) == 10U);
 
+  /* Above the limit it climbs: it may meet every assembly, and still does not call that all. */
   for (i = 0U; i < 2U; i++) {
     settings.exhaustive_limit = below[i];
     search                    = ordo_search_create(arena, &problem, &settings);
-    O_TEST_REQUIRE(ordo_search_ask(search, batch, 10U) == 0U);
+    O_TEST_REQUIRE(os_test_run(search, os_test_sum_score, 3U, 1U) == 10U);
     results = ordo_search_results_get(arena, search);
-    O_TEST_REQUIRE(results.status == OSST_NONE_FOUND && !results.complete);
+    O_TEST_REQUIRE(results.status == OSST_FOUND && !results.complete);
   }
 
   /* 184756 ways, within the default. */
@@ -742,6 +1300,12 @@ int main(void) {
 
   os_test_one_role_finds_the_best(&arena);
   os_test_matches_brute_force();
+  os_test_large_repeats(&arena);
+  os_test_climb_reaches_the_best(&arena);
+  os_test_climb_then_every_other(&arena);
+  os_test_starts_are_asked_first(&arena);
+  os_test_starts_and_rules(&arena);
+  os_test_gives_up(&arena);
   os_test_bands_tie(&arena);
   os_test_thresholds_tie(&arena);
   os_test_seed_sets_the_order(&arena);
