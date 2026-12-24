@@ -4,7 +4,8 @@
 Summary: Ordo orders graphs. Nodes are numbers 0..node_count-1; their meaning stays with the caller.
 Description:
   The caller owns a graph of numbered nodes and edges. ordo_order_compute puts the nodes that can
-  run into one deterministic order and says why each other node was left out.
+  run into one deterministic order and says why each other node was left out. Levels and successors
+  are derived from that order; reachability is read from the graph alone.
 Layer: above Nexus.
 */
 
@@ -107,3 +108,81 @@ Thread-safety: callers synchronize access to the arena; graphs may be shared bet
 Complexity: O((n + e) log n) for n nodes and e edges, plus O(p * (n + e)) for p preferred edges.
 */
 extern OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrderOptions *options);
+
+/*
+Summary: the accepted edges of an order as each node's successors, for running nodes in parallel.
+Description:
+  An edge is accepted when it joins two ordered nodes and is not a dropped preferred edge. The successors of node n
+  are nodes[offsets[n]] .. nodes[offsets[n + 1] - 1], each listed once, in the order of its first accepted edge in
+  the graph. To run the graph, copy predecessor_counts, start the nodes of the order whose count is 0, and as each
+  node finishes, count down its successors and start those that reach 0.
+Fields:
+  offsets             node_count + 1 entries
+  nodes               the successor lists, one after another
+  predecessor_counts  one per node: how many nodes list it as a successor
+Ownership: every array lives in the arena passed to ordo_successor_compute.
+*/
+typedef struct OrdoSuccessors {
+  const uint32 *offsets;
+  const uint32 *nodes;
+  const uint32 *predecessor_counts;
+} OrdoSuccessors;
+
+/*
+Summary: ordo_successor_compute lists the successors of every node over the accepted edges of order.
+Params:
+  order  the result of ordo_order_compute for this graph, unchanged
+Returns: the successor lists; a node that is not ordered has none, and a count of 0.
+Ownership: graph and order are borrowed and only read. The result lives in arena until the caller releases it.
+Errors:
+  A NULL arena, graph, order or priorities, a NULL edges with a nonzero edge_count, an edge naming a node outside
+  the graph, an unknown edge kind and a dropped edge number outside the graph are programmer errors (assert).
+Thread-safety: callers synchronize access to the arena; the graph and order may be shared between threads.
+Complexity: O(n + e) for n nodes and e edges.
+*/
+extern OrdoSuccessors ordo_successor_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
+
+/*
+Summary: ordo_level_compute gives each ordered node the length of the longest chain of accepted edges leading to it.
+Description:
+  A node no accepted edge leads to is at level 0, and every other ordered node one above the highest of its
+  predecessors. Accepted edges are those of ordo_successor_compute, so preferred edges that were kept count.
+Params:
+  order  the result of ordo_order_compute for this graph, unchanged
+Returns: one level per node; ORDO_NODE_NONE for a node that is not ordered.
+Ownership: graph and order are borrowed and only read. The result lives in arena until the caller releases it.
+Errors: the same programmer errors as ordo_successor_compute (assert).
+Thread-safety: callers synchronize access to the arena; the graph and order may be shared between threads.
+Complexity: O(n + e) for n nodes and e edges.
+*/
+extern const uint32 *ordo_level_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
+
+/*
+Summary: ordo_reach_needs marks the given nodes and everything they require, directly or not.
+Description:
+  Only requires edges are followed. The order of a graph plays no part: an unavailable or cyclic node is marked like
+  any other.
+Params:
+  nodes  count node numbers, repeats allowed; may be NULL when count is 0
+Returns: one boolean per node.
+Ownership: graph and nodes are borrowed and only read. The result lives in arena until the caller releases it.
+Errors:
+  A NULL arena, graph or priorities, a NULL edges or nodes with a nonzero count, a given node or an edge naming a
+  node outside the graph and an unknown edge kind are programmer errors (assert).
+Thread-safety: callers synchronize access to the arena; the graph may be shared between threads.
+Complexity: O(n + e + count) for n nodes and e edges.
+*/
+extern const boolean *ordo_reach_needs(NexusDataArena *arena, const OrdoGraph *graph, const uint32 *nodes, uint32 count);
+
+/*
+Summary: ordo_reach_dependents marks the given nodes and everything that requires them, directly or not.
+Description: as ordo_reach_needs, along requires edges the other way.
+Params:
+  nodes  count node numbers, repeats allowed; may be NULL when count is 0
+Returns: one boolean per node.
+Ownership: as ordo_reach_needs.
+Errors: the same programmer errors as ordo_reach_needs (assert).
+Thread-safety: as ordo_reach_needs.
+Complexity: O(n + e + count) for n nodes and e edges.
+*/
+extern const boolean *ordo_reach_dependents(NexusDataArena *arena, const OrdoGraph *graph, const uint32 *nodes, uint32 count);

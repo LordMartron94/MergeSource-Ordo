@@ -251,6 +251,76 @@ static void o_test_programmer_errors(NexusDataArena *arena) {
 
   O_TEST_REQUIRE(refused == case_count);
 }
+
+/* The preconditions of the functions built on a graph or an order. */
+static void o_test_derived_programmer_errors(NexusDataArena *arena) {
+  jmp_buf         recovery_point;
+  const uint32    priorities[2] = {0U, 0U};
+  const uint32    outside[1]    = {2U};
+  const uint32    case_count    = 10U;
+  volatile uint32 refused       = 0U;
+  volatile uint32 index;
+  OrdoEdge        edge = {0U, 1U, OEK_REQUIRES, 0U};
+  OrdoGraph       graph;
+  OrdoOrder       order;
+
+  graph.node_count = 2U;
+  graph.priorities = priorities;
+  graph.edge_count = 1U;
+  graph.edges      = &edge;
+  order            = ordo_order_compute(arena, &graph, NULL);
+
+  for (index = 0U; index < case_count; index++) {
+    static const uint32 dropped[1] = {1U};
+    OrdoOrder           foreign    = order;
+
+    foreign.dropped       = dropped;
+    foreign.dropped_count = 1U;
+
+    if (setjmp(recovery_point) == 0) {
+      nexus_program_recovery_arm(&recovery_point);
+
+      switch (index) {
+      case 0U:
+        (void)ordo_successor_compute(NULL, &graph, &order);
+        break;
+      case 1U:
+        (void)ordo_successor_compute(arena, NULL, &order);
+        break;
+      case 2U:
+        (void)ordo_successor_compute(arena, &graph, NULL);
+        break;
+      case 3U:
+        (void)ordo_successor_compute(arena, &graph, &foreign);
+        break;
+      case 4U:
+        (void)ordo_level_compute(NULL, &graph, &order);
+        break;
+      case 5U:
+        (void)ordo_reach_needs(NULL, &graph, NULL, 0U);
+        break;
+      case 6U:
+        (void)ordo_reach_needs(arena, NULL, NULL, 0U);
+        break;
+      case 7U:
+        (void)ordo_reach_needs(arena, &graph, NULL, 1U);
+        break;
+      case 8U:
+        (void)ordo_reach_needs(arena, &graph, outside, 1U);
+        break;
+      default:
+        (void)ordo_reach_dependents(arena, &graph, outside, 1U);
+        break;
+      }
+    } else {
+      refused++;
+    }
+
+    nexus_program_recovery_disarm();
+  }
+
+  O_TEST_REQUIRE(refused == case_count);
+}
 #endif
 
 static void o_test_empty_graph(NexusDataArena *arena) {
@@ -268,6 +338,82 @@ static void o_test_empty_graph(NexusDataArena *arena) {
   O_TEST_REQUIRE(order.count == 0U);
   O_TEST_REQUIRE(order.cycle_count == 0U);
   O_TEST_REQUIRE(order.dropped_count == 0U);
+}
+
+/*
+0 reaches 1 twice and 3 directly; 3 prefers 0, which is dropped. 4 is unavailable, so 5 is blocked and the edges at
+either are not accepted. 6 is alone.
+*/
+static void o_test_successors_and_levels(NexusDataArena *arena) {
+  const uint32     priorities[7]  = {0U, 0U, 0U, 0U, 0U, 0U, 0U};
+  const boolean    unavailable[7] = {FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE};
+  const uint32     offsets[8]     = {0U, 3U, 4U, 5U, 5U, 5U, 5U, 5U};
+  const uint32     nodes[5]       = {1U, 2U, 3U, 3U, 3U};
+  const uint32     counts[7]      = {0U, 1U, 1U, 3U, 0U, 0U, 0U};
+  const uint32     levels[7]      = {0U, 1U, 1U, 2U, ORDO_NODE_NONE, ORDO_NODE_NONE, 0U};
+  const OrdoEdge   edges[9]       = {{0U, 1U, OEK_REQUIRES, 0U}, {0U, 2U, OEK_REQUIRES, 0U}, {0U, 1U, OEK_ORDERS, 0U},
+                                     {1U, 3U, OEK_PREFERS, 0U},  {2U, 3U, OEK_ORDERS, 0U},   {3U, 0U, OEK_PREFERS, 0U},
+                                     {0U, 3U, OEK_REQUIRES, 0U}, {4U, 5U, OEK_REQUIRES, 0U}, {3U, 5U, OEK_ORDERS, 0U}};
+  OrdoOrderOptions options;
+  OrdoSuccessors   successors;
+  OrdoGraph        graph;
+  OrdoOrder        order;
+
+  graph.node_count    = 7U;
+  graph.priorities    = priorities;
+  graph.edge_count    = 9U;
+  graph.edges         = edges;
+  options.unavailable = unavailable;
+  options.wanted      = NULL;
+
+  order      = ordo_order_compute(arena, &graph, &options);
+  successors = ordo_successor_compute(arena, &graph, &order);
+
+  o_test_nodes_require(successors.offsets, offsets, 8U, __LINE__);
+  o_test_nodes_require(successors.nodes, nodes, 5U, __LINE__);
+  o_test_nodes_require(successors.predecessor_counts, counts, 7U, __LINE__);
+  o_test_nodes_require(ordo_level_compute(arena, &graph, &order), levels, 7U, __LINE__);
+}
+
+/*
+4 requires 3, which is wanted only through it; 0 needs 1, which needs 2 and 3. 5 is not wanted. Edges run both ways
+between the two sets: needs walks requires edges backwards and dependents forwards, never orders or preferred ones.
+*/
+static void o_test_reachability(NexusDataArena *arena) {
+  const uint32   priorities[7]    = {0U, 0U, 0U, 0U, 0U, 0U, 0U};
+  const boolean  needs[7]         = {FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, TRUE};
+  const boolean  dependents[7]    = {TRUE, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE};
+  const boolean  none[7]          = {FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE};
+  const uint32   needs_of[3]      = {1U, 6U, 1U};
+  const uint32   dependents_of[2] = {3U, 6U};
+  const OrdoEdge edges[7]         = {{1U, 0U, OEK_REQUIRES, 0U}, {2U, 1U, OEK_REQUIRES, 0U}, {3U, 1U, OEK_REQUIRES, 0U}, {3U, 4U, OEK_REQUIRES, 0U},
+                                     {5U, 1U, OEK_ORDERS, 0U},   {5U, 6U, OEK_PREFERS, 0U},  {6U, 6U, OEK_REQUIRES, 0U}};
+  const boolean *reached;
+  OrdoGraph      graph;
+  uint32         i;
+
+  graph.node_count = 7U;
+  graph.priorities = priorities;
+  graph.edge_count = 7U;
+  graph.edges      = edges;
+
+  reached = ordo_reach_needs(arena, &graph, needs_of, 3U);
+
+  for (i = 0U; i < 7U; i++) {
+    O_TEST_REQUIRE(reached[i] == needs[i]);
+  }
+
+  reached = ordo_reach_dependents(arena, &graph, dependents_of, 2U);
+
+  for (i = 0U; i < 7U; i++) {
+    O_TEST_REQUIRE(reached[i] == dependents[i]);
+  }
+
+  reached = ordo_reach_needs(arena, &graph, NULL, 0U);
+
+  for (i = 0U; i < 7U; i++) {
+    O_TEST_REQUIRE(reached[i] == none[i]);
+  }
 }
 
 /* ---------------------------------------------------------------------------- */
@@ -591,6 +737,145 @@ static void o_test_case_check(const OTestCase *test, const OrdoOrder *order) {
   }
 }
 
+/*
+Levels, successors and reachability against brute force, then the graph is run off the successor data, taking a
+random ready node each time.
+*/
+static void o_test_derived_check(NexusRandomGenerator *generator, NexusDataArena *arena, const OTestCase *test, const OrdoGraph *graph,
+                                 const OrdoOrder *order) {
+  boolean        accepted[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
+  boolean        closure[O_TEST_NODE_CAPACITY][O_TEST_NODE_CAPACITY];
+  uint32         levels[O_TEST_NODE_CAPACITY];
+  uint32         waiting[O_TEST_NODE_CAPACITY];
+  uint32         ready[O_TEST_NODE_CAPACITY];
+  boolean        finished[O_TEST_NODE_CAPACITY];
+  boolean        given[O_TEST_NODE_CAPACITY];
+  const uint32  *computed_levels;
+  const boolean *needs;
+  const boolean *dependents;
+  OrdoSuccessors successors;
+  uint32         given_nodes[O_TEST_NODE_CAPACITY];
+  uint32         given_count    = 0U;
+  uint32         ready_count    = 0U;
+  uint32         finished_count = 0U;
+  uint32         pass;
+  uint32         i;
+  uint32         j;
+  uint32         k;
+
+  for (i = 0U; i < test->node_count; i++) {
+    given[i]    = o_test_random(generator, 4U) == 0U ? TRUE : FALSE;
+    finished[i] = FALSE;
+    levels[i]   = order->states[i] == ONS_ORDERED ? 0U : ORDO_NODE_NONE;
+
+    if (given[i]) {
+      given_nodes[given_count++] = i;
+    }
+
+    for (j = 0U; j < test->node_count; j++) {
+      accepted[i][j] = FALSE;
+      closure[i][j]  = i == j ? TRUE : FALSE;
+    }
+  }
+
+  for (k = 0U; k < test->edge_count; k++) {
+    const OrdoEdge *edge = &test->edges[k];
+
+    for (i = 0U; i < order->dropped_count && order->dropped[i] != k; i++) {
+    }
+
+    if (i == order->dropped_count && order->states[edge->from] == ONS_ORDERED && order->states[edge->to] == ONS_ORDERED) {
+      accepted[edge->from][edge->to] = TRUE;
+    }
+
+    if (edge->kind == OEK_REQUIRES) {
+      closure[edge->from][edge->to] = TRUE;
+    }
+  }
+
+  for (k = 0U; k < test->node_count; k++) {
+    for (i = 0U; i < test->node_count; i++) {
+      for (j = 0U; j < test->node_count; j++) {
+        closure[i][j] = closure[i][j] || (closure[i][k] && closure[k][j]) ? TRUE : FALSE;
+      }
+    }
+  }
+
+  for (pass = 0U; pass < test->node_count; pass++) {
+    for (i = 0U; i < test->node_count; i++) {
+      for (j = 0U; j < test->node_count; j++) {
+        if (accepted[i][j] && levels[j] < levels[i] + 1U) {
+          levels[j] = levels[i] + 1U;
+        }
+      }
+    }
+  }
+
+  computed_levels = ordo_level_compute(arena, graph, order);
+  successors      = ordo_successor_compute(arena, graph, order);
+  needs           = ordo_reach_needs(arena, graph, given_nodes, given_count);
+  dependents      = ordo_reach_dependents(arena, graph, given_nodes, given_count);
+
+  for (i = 0U; i < test->node_count; i++) {
+    boolean listed[O_TEST_NODE_CAPACITY];
+    boolean needed          = FALSE;
+    boolean dependent       = FALSE;
+    uint32  predecessors    = 0U;
+    uint32  successor_count = 0U;
+
+    O_TEST_REQUIRE(computed_levels[i] == levels[i]);
+
+    for (j = 0U; j < test->node_count; j++) {
+      needed    = needed || (given[j] && closure[i][j]) ? TRUE : FALSE;
+      dependent = dependent || (given[j] && closure[j][i]) ? TRUE : FALSE;
+      predecessors += accepted[j][i] ? 1U : 0U;
+      successor_count += accepted[i][j] ? 1U : 0U;
+      listed[j] = FALSE;
+    }
+
+    O_TEST_REQUIRE(needs[i] == needed);
+    O_TEST_REQUIRE(dependents[i] == dependent);
+    O_TEST_REQUIRE(successors.predecessor_counts[i] == predecessors);
+    O_TEST_REQUIRE(successors.offsets[i + 1U] - successors.offsets[i] == successor_count);
+
+    for (k = successors.offsets[i]; k < successors.offsets[i + 1U]; k++) {
+      const uint32 next = successors.nodes[k];
+
+      O_TEST_REQUIRE(accepted[i][next] && !listed[next]);
+      listed[next] = TRUE;
+    }
+
+    waiting[i] = successors.predecessor_counts[i];
+  }
+
+  for (i = 0U; i < order->count; i++) {
+    if (waiting[order->nodes[i]] == 0U) {
+      ready[ready_count++] = order->nodes[i];
+    }
+  }
+
+  for (; ready_count > 0U; finished_count++) {
+    const uint32 chosen = o_test_random(generator, ready_count);
+    const uint32 node   = ready[chosen];
+
+    ready[chosen] = ready[--ready_count];
+
+    for (j = 0U; j < test->node_count; j++) {
+      O_TEST_REQUIRE(!accepted[j][node] || finished[j]);
+    }
+
+    finished[node] = TRUE;
+
+    for (k = successors.offsets[node]; k < successors.offsets[node + 1U]; k++) {
+      if (--waiting[successors.nodes[k]] == 0U) {
+        ready[ready_count++] = successors.nodes[k];
+      }
+    }
+  }
+
+  O_TEST_REQUIRE(finished_count == order->count);
+}
+
 static void o_test_random_graphs(void) {
   NexusRandomGenerator generator;
   uint32               round;
@@ -616,6 +901,7 @@ static void o_test_random_graphs(void) {
     nexus_data_arena_initialize(&arena);
     order = ordo_order_compute(&arena, &graph, &options);
     o_test_case_check(&test, &order);
+    o_test_derived_check(&generator, &arena, &test, &graph, &order);
     nexus_data_arena_release(&arena);
 
     if (o_test_failures != 0) {
@@ -650,6 +936,13 @@ static void o_test_long_chain(NexusDataArena *arena) {
   order = ordo_order_compute(arena, &graph, NULL);
 
   O_TEST_REQUIRE(order.count == node_count && order.nodes[node_count - 1U] == node_count - 1U);
+  O_TEST_REQUIRE(ordo_level_compute(arena, &graph, &order)[node_count - 1U] == node_count - 1U);
+  O_TEST_REQUIRE(ordo_successor_compute(arena, &graph, &order).offsets[node_count] == node_count - 1U);
+
+  i = node_count - 1U;
+  O_TEST_REQUIRE(ordo_reach_needs(arena, &graph, &i, 1U)[0]);
+  i = 0U;
+  O_TEST_REQUIRE(ordo_reach_dependents(arena, &graph, &i, 1U)[node_count - 1U]);
 
   graph.edge_count = node_count;
   order            = ordo_order_compute(arena, &graph, NULL);
@@ -669,11 +962,14 @@ int main(void) {
   o_test_cycles(&arena);
   o_test_preferred_edges(&arena);
   o_test_preferred_edge_closing_a_long_cycle(&arena);
+  o_test_successors_and_levels(&arena);
+  o_test_reachability(&arena);
   o_test_long_chain(&arena);
   o_test_random_graphs();
 
 #if NEXUS_DEVELOPER_MODE
   o_test_programmer_errors(&arena);
+  o_test_derived_programmer_errors(&arena);
 #endif
 
   nexus_data_arena_release(&arena);

@@ -1,7 +1,8 @@
 # Ordo
 
 Ordo orders graphs. You give it numbered nodes and the edges between them; it returns one deterministic order and says why
-each other node was left out. What a node means stays with you.
+each other node was left out. From that it derives levels and the successors for running nodes in parallel, and it answers
+what a node needs and what depends on it. What a node means stays with you.
 
 ```c
 const uint32   priorities[3] = {0U, 0U, 0U};
@@ -23,6 +24,10 @@ order = ordo_order_compute(&arena, &graph, NULL); /* order.nodes: 1, 2, 0 */
 - Among ready nodes the higher priority goes first, then the lower number.
 - Everything not on or behind a cycle is still ordered. Each tangle is reported with all its members and one real cycle.
 - Nodes may be marked unavailable or unwanted. Every left-out node has a state, and a blocked one also the node to blame.
+- `ordo_level_compute` gives each ordered node the length of the longest chain leading to it.
+- `ordo_successor_compute` gives each node its successors and a count of predecessors, so you can start a node when the
+  count you hold for it reaches 0.
+- `ordo_reach_needs` and `ordo_reach_dependents` mark everything some nodes require, or that requires them.
 - Results live in the Nexus arena you pass. There is no runtime, logging or global state.
 - Each preferred edge costs one search of the graph, so very many of them on a large graph are slow.
 

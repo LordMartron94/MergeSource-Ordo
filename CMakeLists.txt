@@ -3,7 +3,15 @@ if(TARGET MergeSource::Options)
     set(ordo_project_options MergeSource::Options)
 endif()
 
-add_library(ordo SHARED src/o_order.c)
+add_library(ordo SHARED
+    src/o_adjacency.c
+    src/o_array.c
+    src/o_graph.c
+    src/o_level.c
+    src/o_order.c
+    src/o_reach.c
+    src/o_successor.c
+)
 add_library(Ordo::Ordo ALIAS ordo)
 
 target_include_directories(ordo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

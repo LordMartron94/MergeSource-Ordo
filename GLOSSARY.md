@@ -45,3 +45,20 @@ Said of a **Node** that requires, directly or not, an **Unavailable** **Node** o
 
 **Cause**:
 The **Unavailable** or tangled **Node** that a left-out **Node** is blamed on.
+
+**Accepted edge**:
+An **Edge** that joins two ordered **Nodes** and is not **Dropped**. The order respects every one.
+_Avoid_: Kept edge, active edge
+
+**Level**:
+The length of the longest chain of **Accepted edges** leading to a **Node**.
+_Avoid_: Depth, rank, layer
+
+**Successor**:
+A **Node** that an **Accepted edge** leads to from another, its predecessor.
+
+**Needs**:
+The **Nodes** a given **Node** requires, directly or not, itself included.
+
+**Dependents**:
+The **Nodes** that require a given **Node**, directly or not, itself included.
