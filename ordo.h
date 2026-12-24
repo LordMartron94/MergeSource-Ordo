@@ -1,11 +1,13 @@
 #pragma once
 
 /*
-Summary: Ordo orders graphs. Nodes are numbers 0..node_count-1; their meaning stays with the caller.
+Summary: Ordo orders graphs and solves choices. Nodes and items are numbers; their meaning stays with the caller.
 Description:
   The caller owns a graph of numbered nodes and edges. ordo_order_compute puts the nodes that can
   run into one deterministic order and says why each other node was left out. Levels and successors
   are derived from that order; reachability is read from the graph alone.
+  Apart from that, ordo_solution_compute chooses which of a set of items to take, under constraints
+  between them and ranked wishes.
 Layer: above Nexus.
 */
 
@@ -325,3 +327,114 @@ Errors: a NULL arena, or NULL marks with a node_count above 0, is a programmer e
 Complexity: O(node_count).
 */
 extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean *marks, uint32 node_count);
+
+/* -------------------------------------------------------------------------- */
+/* SOLVING                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/* Search steps used when step_limit is 0. Provisional. */
+#define ORDO_STEP_LIMIT_DEFAULT 100000U
+
+/* Summary: some items. An item is a number below the problem's item_count. Ownership: borrowed and only read. */
+typedef struct OrdoItems {
+  const uint32 *items;
+  uint32        count;
+} OrdoItems;
+
+typedef enum OrdoConstraintKind {
+  OCK_IMPLIES,    /* if every set in `when` has a chosen item, at least one item of `any` is chosen */
+  OCK_AT_MOST_ONE /* at most one item of `any` is chosen, `any` being a set: a repeated item counts once; `when` is unused */
+} OrdoConstraintKind;
+
+/*
+Summary: one rule about which items are chosen together.
+Description:
+  IMPLIES covers:  requirement        when = {{a}},        any = providers of what a needs
+                   incompatibility    when = {setA, setB}, any = what would resolve it (empty: forbidden)
+                   must be chosen     when_count = 0,      any = {a}
+  A set of `when` with no item never has a chosen item, so such a constraint always holds.
+Ownership: borrowed and only read.
+*/
+/* The field order is the specified one. */
+typedef struct OrdoConstraint { /* NOLINT(clang-analyzer-optin.performance.Padding) */
+  OrdoConstraintKind kind;
+  const OrdoItems   *when;
+  uint32             when_count;
+  OrdoItems          any;
+} OrdoConstraint;
+
+typedef enum OrdoWishKind {
+  OWK_CHOSEN,    /* index is an item: have it chosen */
+  OWK_UNCHOSEN,  /* index is an item: leave it out */
+  OWK_CONSTRAINT /* index is a constraint: keep it. A constraint named by a wish may be broken; all others never are */
+} OrdoWishKind;
+
+typedef struct OrdoWish {
+  OrdoWishKind kind;
+  uint32       index;
+} OrdoWish;
+
+/*
+Summary: items, the constraints between them and the ranked wishes that decide among the answers.
+Description:
+  Wishes are ranked, first highest: each is granted unless it cannot hold together with the constraints and the
+  granted wishes above it. A broken constraint imposes nothing: to relax a version range, also state the
+  requirement without the range as its own constraint. Then every item not decided yet is left unchosen if
+  possible, tried from the highest number down, so lower numbers win ties.
+  To prefer the newest of several versions without forcing any, wish the older ones OWK_UNCHOSEN, oldest first;
+  this only says which version, so something else must require one.
+  Naming constraint numbers with an enum keeps wishes right when constraints are added.
+Ownership: borrowed and only read.
+*/
+typedef struct OrdoProblem {
+  uint32                item_count;
+  uint32                constraint_count;
+  const OrdoConstraint *constraints; /* may be NULL when constraint_count is 0 */
+  uint32                wish_count;
+  const OrdoWish       *wishes; /* may be NULL when wish_count is 0 */
+} OrdoProblem;
+
+typedef enum OrdoSolutionStatus {
+  OSS_SOLVED,
+  OSS_UNFINISHED, /* every unbreakable constraint holds, but the limit hit before all wishes and items were tried */
+  OSS_IMPOSSIBLE, /* the unbreakable constraints cannot all hold */
+  OSS_GAVE_UP     /* the limit hit before any valid selection was found */
+} OrdoSolutionStatus;
+
+typedef enum OrdoWishState {
+  OWS_GRANTED,
+  OWS_REFUSED, /* for OWK_CONSTRAINT: that constraint is broken */
+  OWS_UNTRIED  /* OSS_UNFINISHED only; it may hold by chance */
+} OrdoWishState;
+
+/* Summary: the result of ordo_solution_compute. Ownership: every array lives in the arena passed to it. */
+typedef struct OrdoSolution {
+  OrdoSolutionStatus   status;
+  const boolean       *chosen;      /* one per item; NULL when impossible or gave up */
+  const OrdoWishState *wish_states; /* one per wish; NULL when impossible or gave up */
+  uint64               steps;       /* search steps used, never more than the limit */
+} OrdoSolution;
+
+/*
+Summary: ordo_solution_compute chooses items that satisfy the constraints and follow the ranked wishes.
+Description:
+  The answer is the one OrdoProblem describes. A step is one dead end the search runs into and learns from: a
+  problem without any takes none, however large. step_limit counts steps, not time, so the same input always gives
+  the same answer. A search that reaches
+  the limit gives OSS_GAVE_UP, or OSS_UNFINISHED once it holds a valid selection; chosen then satisfies every
+  unbreakable constraint and every granted wish, and need not leave out all that it could. Items are left out after
+  the wishes are settled, so an OSS_UNFINISHED solution can have no untried wish.
+  Orderings play no part: order the result and solve again if it has a cycle.
+Params:
+  step_limit  0: ORDO_STEP_LIMIT_DEFAULT
+Ownership: problem and its arrays are borrowed and only read. The result lives in arena until the caller releases
+  it.
+Errors:
+  A NULL arena or problem, a NULL array with a nonzero count, an unknown constraint or wish kind, an item or
+  constraint number out of range and more than 2^30 items, extra variables of the encoding and wished
+  constraints together are programmer errors (assert). There are no error codes.
+Thread-safety: callers synchronize access to the arena; problems may be shared between threads.
+Complexity: exponential in the worst case; step_limit bounds that part. Besides it, each wish and item that the
+  selection at hand does not already meet costs one pass over the problem. What is learned is thinned as it grows.
+*/
+extern OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *problem, uint64 step_limit);
