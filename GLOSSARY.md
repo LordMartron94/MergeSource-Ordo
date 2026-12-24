@@ -1,6 +1,7 @@
 # Ordo
 
-Ordo puts the numbered nodes of a caller's graph into an order, and says why each other node was left out.
+Ordo puts the numbered nodes of a caller's graph into an order, and says why each other node was left out. It also
+chooses which of a caller's numbered items to take.
 
 ## Language
 
@@ -62,6 +63,26 @@ The **Nodes** a given **Node** requires, directly or not, itself included.
 
 **Dependents**:
 The **Nodes** that require a given **Node**, directly or not, itself included.
+
+## Solving
+
+**Item**:
+One thing to be chosen or not, known to Ordo only by its number.
+_Avoid_: Variable, package
+
+**Constraint**:
+A rule about which **Items** are chosen together.
+_Avoid_: Clause, requirement (which is only one use of a constraint)
+
+**Wish**:
+Something the caller would like: an **Item** chosen or left out, or a **Constraint** kept. **Wishes** are ranked.
+_Avoid_: Preference (which **Selection** uses for traits), soft constraint
+
+**Breakable**:
+Said of a **Constraint** that a **Wish** names: the only kind that may not hold in the answer.
+
+**Step**:
+One dead end a search runs into and learns from; what a step limit counts.
 
 ## Selection
 

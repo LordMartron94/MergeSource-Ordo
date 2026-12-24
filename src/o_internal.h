@@ -32,3 +32,52 @@ extern OAdjacency o_adjacency_create(NexusDataArena *arena, const OrdoGraph *gra
 
 /* Extends the nodes marked in reached along requires edges: to what they require, or to their dependents. */
 extern void o_reach_spread(NexusDataArena *scratch, const OrdoGraph *graph, boolean *reached, boolean dependents);
+
+/* -------------------------------------------------------------------------- */
+/* SEARCH                                                                     */
+/* -------------------------------------------------------------------------- */
+
+#define O_VARIABLE_NONE 0xFFFFFFFFU
+#define O_LITERAL_NONE  0xFFFFFFFFU
+
+/*
+Summary: a clause-learning search over variables 0..variable_count-1.
+Description:
+  A literal is 2 * variable, plus 1 when it says the variable is false. The search picks the variables of recent dead
+  ends first and gives each the value it last had, false at the start, lower numbers last. What it finds depends
+  only on the calls made, so a caller gets an exact preference by asking for one literal at a time.
+*/
+typedef struct OSearch OSearch;
+
+typedef enum OSearchResult {
+  OSR_FOUND,   /* every variable has a value, the assumption is true and no clause is broken */
+  OSR_REFUSED, /* no model has the assumption true; without one, the clauses cannot all hold */
+  OSR_LIMIT    /* the step limit was reached */
+} OSearchResult;
+
+extern OSearch *o_search_create(NexusDataArena *arena, uint32 variable_count);
+
+/* Frees what the search holds outside its arena. */
+extern void o_search_destroy(OSearch *search);
+
+/* Adds one clause, repeats and tautologies allowed. Only before the first run. */
+extern void o_search_clause_add(OSearch *search, const uint32 *literals, uint32 count);
+
+/*
+Summary: searches for a model with the assumption true.
+Description:
+  assumption may be O_LITERAL_NONE. It binds this run only. A step is one conflict; step_limit counts them over all
+  runs of this search.
+*/
+extern OSearchResult o_search_run(OSearch *search, uint32 assumption, uint64 step_limit);
+
+/* 1 true, -1 false, 0 without a value. After OSR_FOUND every variable has one. */
+extern int32 o_search_value_get(const OSearch *search, uint32 literal);
+
+/* As o_search_value_get, but 0 unless the value holds in every model. */
+extern int32 o_search_root_value_get(const OSearch *search, uint32 literal);
+
+/* Makes literal hold from now on. Precondition: some model has it true. */
+extern void o_search_unit_add(OSearch *search, uint32 literal);
+
+extern uint64 o_search_steps_get(const OSearch *search);

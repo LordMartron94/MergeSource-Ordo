@@ -2,7 +2,8 @@
 
 Ordo orders graphs. You give it numbered nodes and the edges between them; it returns one deterministic order and says why
 each other node was left out. From that it derives levels and the successors for running nodes in parallel, and it answers
-what a node needs and what depends on it. What a node means stays with you.
+what a node needs and what depends on it. It also chooses among alternatives: given items, the constraints between them
+and your ranked wishes, it gives one deterministic selection. What a node or item means stays with you.
 
 ```c
 const uint32   priorities[3] = {0U, 0U, 0U};
@@ -39,6 +40,28 @@ nexus_data_arena_release(&arena);
 - A graph's `priorities` may be `NULL`: all nodes are then equal.
 - Results live in the Nexus arena you pass. There is no runtime, logging or global state.
 - Each preferred edge costs one search of the graph, so very many of them on a large graph are slow.
+
+### Solving
+
+```c
+static const uint32         versions[2]    = {0U, 1U};
+static const OrdoConstraint constraints[2] = {{OCK_AT_MOST_ONE, NULL, 0U, {versions, 2U}},
+                                              {OCK_IMPLIES, NULL, 0U, {versions, 2U}}}; /* one of them must be chosen */
+static const OrdoWish       wishes[1]      = {{OWK_UNCHOSEN, 0U}};                      /* rather not the old one */
+static const OrdoProblem    problem        = {2U, 2U, constraints, 1U, wishes};
+OrdoSolution                solution;
+
+solution = ordo_solution_compute(&arena, &problem, 0U); /* solution.chosen: FALSE, TRUE */
+```
+
+- A constraint says "if every one of these sets has a chosen item, choose one of those", or "at most one of these".
+- Each wish is granted unless it cannot hold with those ranked above it. Only a constraint that a wish names is ever
+  broken. Items nothing asks for are left out.
+- The status tells a solved problem from an impossible one, and from a search that reached its step limit with or
+  without a valid selection.
+- A step is one dead end of the search, so the same input gives the same answer on every machine. A step takes longer
+  on a larger problem.
+- Solving ignores ordering: order the chosen items and solve again if they form a cycle.
 
 See [`ordo.h`](./ordo.h) for the interface and its exact rules, [`GLOSSARY.md`](./GLOSSARY.md) for the terms and
 [`examples/`](./examples) for a complete program.
