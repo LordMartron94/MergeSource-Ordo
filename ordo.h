@@ -115,7 +115,11 @@ Description:
   An edge is accepted when it joins two ordered nodes and is not a dropped preferred edge. The successors of node n
   are nodes[offsets[n]] .. nodes[offsets[n + 1] - 1], each listed once, in the order of its first accepted edge in
   the graph. To run the graph, copy predecessor_counts, start the nodes of the order whose count is 0, and as each
-  node finishes, count down its successors and start those that reach 0.
+  node finishes, count down its successors and start those that reach 0. Start only nodes of the order: a node left
+  out also has a count of 0. Of several ready nodes, take the one that comes first in order->nodes to keep the
+  priorities.
+  When a node fails, skip what ordo_reach_dependents marks for it, and still count each skipped node as finished
+  once it is ready: nodes that are only ordered or preferred after it can run.
 Fields:
   offsets             node_count + 1 entries
   nodes               the successor lists, one after another

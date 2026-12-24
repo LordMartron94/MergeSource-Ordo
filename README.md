@@ -16,7 +16,10 @@ graph.priorities = priorities;
 graph.edge_count = 2U;
 graph.edges      = edges;
 
+nexus_data_arena_initialize(&arena);
 order = ordo_order_compute(&arena, &graph, NULL); /* order.nodes: 1, 2, 0 */
+/* ... use the result, then */
+nexus_data_arena_release(&arena);
 ```
 
 - An edge **requires** (comes after, is blocked with it, makes it needed), **orders** (always after, can form a cycle) or
