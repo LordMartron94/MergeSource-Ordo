@@ -5,10 +5,12 @@ endif()
 
 add_library(ordo SHARED
     src/o_adjacency.c
+    src/o_conflict.c
     src/o_graph.c
     src/o_level.c
     src/o_node.c
     src/o_order.c
+    src/o_problem.c
     src/o_ready.c
     src/o_reach.c
     src/o_search.c

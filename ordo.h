@@ -332,6 +332,9 @@ extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean
 /* SOLVING                                                                    */
 /* -------------------------------------------------------------------------- */
 
+/* Given to ordo_conflict_compute in place of a wish number: explain why the problem is impossible. */
+#define ORDO_INDEX_NONE 0xFFFFFFFFU
+
 /* Search steps used when step_limit is 0. Provisional. */
 #define ORDO_STEP_LIMIT_DEFAULT 100000U
 
@@ -438,3 +441,39 @@ Complexity: exponential in the worst case; step_limit bounds that part. Besides 
   selection at hand does not already meet costs one pass over the problem. What is learned is thinned as it grows.
 */
 extern OrdoSolution ordo_solution_compute(NexusDataArena *arena, const OrdoProblem *problem, uint64 step_limit);
+
+/*
+Summary: constraints and wishes that cannot all hold.
+Description:
+  A constraint that a wish names is never listed in constraints: it takes part through that wish.
+Ownership: every array lives in the arena passed to ordo_conflict_compute.
+*/
+typedef struct OrdoConflict {
+  const uint32 *constraints; /* lowest number first */
+  uint32        constraint_count;
+  const uint32 *wishes; /* higher wishes that stand in the way, and the refused one; empty for OSS_IMPOSSIBLE; lowest number first */
+  uint32        wish_count;
+  boolean       reduced; /* FALSE: the limit hit while shrinking; the set still clashes but may hold extra members */
+} OrdoConflict;
+
+/*
+Summary: ordo_conflict_compute says why a wish was refused, or why a problem is impossible.
+Description:
+  A reduced conflict clashes, and stops clashing when any one member is dropped. There may be other such sets, and
+  smaller ones; the same input always gives the same one. It costs further solving: the problem is solved again for
+  each part left out on trial, so call it for what will be shown.
+Params:
+  solution    what ordo_solution_compute returned for this same problem, unchanged; that it did is not checked
+  wish        the number of a refused wish, or ORDO_INDEX_NONE when the status is OSS_IMPOSSIBLE
+  step_limit  counts the steps of all the trials together; 0: ORDO_STEP_LIMIT_DEFAULT
+Returns: the conflict. When the limit is reached it still clashes, and reduced is FALSE.
+Ownership: problem and solution are borrowed and only read. The result lives in arena until the caller releases it.
+Errors:
+  The programmer errors of ordo_solution_compute, a NULL solution, a wish that is not OWS_REFUSED and
+  ORDO_INDEX_NONE for a status other than OSS_IMPOSSIBLE are programmer errors (assert). There are no error codes.
+Thread-safety: as ordo_solution_compute.
+Complexity: for a conflict of k members among n constraints and wishes, about k log n trials, each one pass over the
+  problem and a search; step_limit bounds the searches.
+*/
+extern OrdoConflict ordo_conflict_compute(NexusDataArena *arena, const OrdoProblem *problem, const OrdoSolution *solution, uint32 wish,
+                                          uint64 step_limit);

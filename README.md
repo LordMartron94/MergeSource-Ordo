@@ -61,6 +61,9 @@ solution = ordo_solution_compute(&arena, &problem, 0U); /* solution.chosen: FALS
   without a valid selection.
 - A step is one dead end of the search, so the same input gives the same answer on every machine. A step takes longer
   on a larger problem.
+- `ordo_conflict_compute` says why: it gives the constraints and wishes that clash behind a refused wish or an
+  impossible problem, each of them needed for the clash. It solves again, so call it for what you will show. A step
+  limit can cut it short, and the conflict then says it may hold more than it needs.
 - Solving ignores ordering: order the chosen items and solve again if they form a cycle.
 
 See [`ordo.h`](./ordo.h) for the interface and its exact rules, [`GLOSSARY.md`](./GLOSSARY.md) for the terms and

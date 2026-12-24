@@ -81,3 +81,28 @@ extern int32 o_search_root_value_get(const OSearch *search, uint32 literal);
 extern void o_search_unit_add(OSearch *search, uint32 literal);
 
 extern uint64 o_search_steps_get(const OSearch *search);
+
+/* -------------------------------------------------------------------------- */
+/* PROBLEM                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/* What to do with a constraint, in place of a variable: leave it out, or give it a selector. */
+#define O_SELECTOR_OMITTED 0xFFFFFFFEU
+#define O_SELECTOR_WANTED  0xFFFFFFFDU
+
+/* Summary: the literal a wish for or against an item asks for. */
+static NEXUS_MAYBE_UNUSED uint32 o_wish_item_literal(const OrdoWish *wish) {
+  return (2U * wish->index) + (wish->kind == OWK_UNCHOSEN ? 1U : 0U);
+}
+
+/* Asserts the problem's arrays, kinds and numbers. */
+extern void o_problem_validate(const OrdoProblem *problem);
+
+/*
+Summary: a search holding the clauses of a validated problem. Variable i is item i.
+Params:
+  selectors  one per constraint, in and out. O_VARIABLE_NONE: it must hold. O_SELECTOR_OMITTED: not stated.
+             O_SELECTOR_WANTED: it must hold when its selector is true; replaced by that variable's number.
+Ownership: the search lives in arena; call o_search_destroy before releasing it.
+*/
+extern OSearch *o_problem_search_create(NexusDataArena *arena, const OrdoProblem *problem, uint32 *selectors);

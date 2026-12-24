@@ -1,3 +1,5 @@
+#include <setjmp.h>
+
 #include <nexus.h>
 
 #include "../ordo.h"
@@ -273,6 +275,152 @@ static void o_test_large_at_most_one(NexusDataArena *arena) {
   O_TEST_REQUIRE(solution.chosen[3] && solution.chosen[39] && !solution.chosen[7]);
 }
 
+static void o_test_list_require(const uint32 *list, uint32 count, const char *expected, int line) {
+  uint32 i;
+
+  for (i = 0U; expected[i] != '\0' && i < count; i++) {
+    if (list[i] != (uint32)(expected[i] - '0')) {
+      break;
+    }
+  }
+
+  if (expected[i] != '\0' || i != count) {
+    o_test_failure_report(__FILE__, line, "conflict members differ");
+  }
+}
+
+/* constraints and wishes hold one digit per expected member. */
+static void o_test_conflict_require(const OrdoConflict *conflict, const char *constraints, const char *wishes, int line) {
+  o_test_list_require(conflict->constraints, conflict->constraint_count, constraints, line);
+  o_test_list_require(conflict->wishes, conflict->wish_count, wishes, line);
+
+  if (!conflict->reduced) {
+    o_test_failure_report(__FILE__, line, "conflict not reduced");
+  }
+}
+
+/* 0 and 1 must both be chosen but exclude each other; 2 has nothing to do with it. */
+static void o_test_conflict_of_impossible(NexusDataArena *arena) {
+  static const uint32         items[3]       = {0U, 1U, 2U};
+  static const OrdoConstraint constraints[4] = {{OCK_IMPLIES, NULL, 0U, {&items[2], 1U}},
+                                                {OCK_AT_MOST_ONE, NULL, 0U, {items, 2U}},
+                                                {OCK_IMPLIES, NULL, 0U, {&items[0], 1U}},
+                                                {OCK_IMPLIES, NULL, 0U, {&items[1], 1U}}};
+  static const OrdoWish       wishes[1]      = {{OWK_CHOSEN, 2U}};
+  static const OrdoProblem    problem        = {3U, 4U, constraints, 1U, wishes};
+  OrdoSolution                solution;
+  OrdoConflict                conflict;
+
+  solution = ordo_solution_compute(arena, &problem, 0U);
+  O_TEST_REQUIRE(solution.status == OSS_IMPOSSIBLE);
+
+  conflict = ordo_conflict_compute(arena, &problem, &solution, ORDO_INDEX_NONE, 0U);
+  o_test_conflict_require(&conflict, "123", "", __LINE__);
+}
+
+/* 0 must be chosen; keeping its version range (1) then forbids 2, which an earlier wish asks for. */
+static void o_test_conflict_of_refused_wish(NexusDataArena *arena) {
+  static const uint32         items[4]       = {0U, 1U, 2U, 3U};
+  static const OrdoItems      when_zero[1]   = {{items, 1U}};
+  static const OrdoConstraint constraints[4] = {{OCK_IMPLIES, NULL, 0U, {&items[0], 1U}},
+                                                {OCK_IMPLIES, when_zero, 1U, {&items[1], 1U}},
+                                                {OCK_IMPLIES, when_zero, 1U, {&items[1], 2U}},
+                                                {OCK_AT_MOST_ONE, NULL, 0U, {&items[1], 2U}}};
+  static const OrdoWish       wishes[5]      = {{OWK_CHOSEN, 2U}, {OWK_UNCHOSEN, 3U}, {OWK_CONSTRAINT, 1U}, {OWK_UNCHOSEN, 0U}, {OWK_CHOSEN, 1U}};
+  static const OrdoProblem    problem        = {4U, 4U, constraints, 5U, wishes};
+  OrdoSolution                solution;
+  OrdoConflict                conflict;
+
+  solution = ordo_solution_compute(arena, &problem, 0U);
+  O_TEST_REQUIRE(solution.status == OSS_SOLVED && solution.wish_states[2] == OWS_REFUSED && solution.wish_states[3] == OWS_REFUSED);
+
+  conflict = ordo_conflict_compute(arena, &problem, &solution, 2U, 0U);
+  o_test_conflict_require(&conflict, "03", "02", __LINE__);
+
+  /* The constraints alone stand in the way of leaving 0 out. */
+  conflict = ordo_conflict_compute(arena, &problem, &solution, 3U, 0U);
+  o_test_conflict_require(&conflict, "0", "3", __LINE__);
+}
+
+#if NEXUS_DEVELOPER_MODE
+/* Each case is one broken precondition; control must come back through the recovery point. */
+static void o_test_conflict_programmer_errors(NexusDataArena *arena) {
+  jmp_buf                     recovery_point;
+  static const uint32         zero[1]        = {0U};
+  static const OrdoConstraint constraints[1] = {{OCK_IMPLIES, NULL, 0U, {zero, 1U}}};
+  static const OrdoWish       wishes[2]      = {{OWK_CHOSEN, 0U}, {OWK_UNCHOSEN, 0U}};
+  static const OrdoProblem    problem        = {1U, 1U, constraints, 2U, wishes};
+  const uint32                case_count     = 7U;
+  volatile uint32             refused        = 0U;
+  volatile uint32             index;
+  OrdoSolution                solved;
+  OrdoSolution                gave_up;
+
+  solved = ordo_solution_compute(arena, &problem, 0U);
+  O_TEST_REQUIRE(solved.status == OSS_SOLVED);
+  gave_up             = solved;
+  gave_up.status      = OSS_GAVE_UP;
+  gave_up.chosen      = NULL;
+  gave_up.wish_states = NULL;
+
+  /* A granted wish, a wish that does not exist, a solved problem, a gave-up one (both ways) and NULL arguments. */
+  for (index = 0U; index < case_count; index++) {
+    NexusDataArena     *used_arena    = arena;
+    const OrdoProblem  *used_problem  = &problem;
+    const OrdoSolution *used_solution = &solved;
+    uint32              wish          = 1U;
+
+    switch (index) {
+    case 0U:
+      used_arena = NULL;
+      break;
+    case 1U:
+      used_problem = NULL;
+      break;
+    case 2U:
+      used_solution = NULL;
+      break;
+    case 3U:
+      wish = 0U;
+      break;
+    case 4U:
+      wish = 2U;
+      break;
+    case 5U:
+      used_solution = &gave_up;
+      break;
+    default:
+      used_solution = &gave_up;
+      wish          = ORDO_INDEX_NONE;
+      break;
+    }
+
+    if (setjmp(recovery_point) == 0) {
+      nexus_program_recovery_arm(&recovery_point);
+      (void)ordo_conflict_compute(used_arena, used_problem, used_solution, wish, 0U);
+    } else {
+      refused++;
+    }
+
+    nexus_program_recovery_disarm();
+  }
+
+  O_TEST_REQUIRE(refused == case_count);
+
+  refused = 0U;
+
+  if (setjmp(recovery_point) == 0) {
+    nexus_program_recovery_arm(&recovery_point);
+    (void)ordo_conflict_compute(arena, &problem, &solved, ORDO_INDEX_NONE, 0U);
+  } else {
+    refused++;
+  }
+
+  nexus_program_recovery_disarm();
+  O_TEST_REQUIRE(refused == 1U);
+}
+#endif
+
 /* Small enough to try every selection; large enough for wishes to get in each other's way. */
 #define O_TEST_ITEM_CAPACITY       9U
 #define O_TEST_CONSTRAINT_CAPACITY 16U
@@ -501,6 +649,96 @@ static void o_test_dense_generate(NexusRandomGenerator *generator, OTestProblem 
   }
 }
 
+static boolean o_test_constraint_wished(const OrdoProblem *problem, uint32 constraint) {
+  uint32 i;
+
+  for (i = 0U; i < problem->wish_count; i++) {
+    if (problem->wishes[i].kind == OWK_CONSTRAINT && problem->wishes[i].index == constraint) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Whether no selection meets every member of the conflict but the one at position dropped. */
+static boolean o_test_conflict_clashes(const OrdoProblem *problem, const OrdoConflict *conflict, uint32 dropped) {
+  uint32 selection;
+  uint32 i;
+
+  for (selection = 0U; selection < (1U << problem->item_count); selection++) {
+    for (i = 0U; i < conflict->constraint_count + conflict->wish_count; i++) {
+      if (i == dropped) {
+        continue;
+      }
+
+      if (i < conflict->constraint_count
+              ? !o_test_constraint_holds(&problem->constraints[conflict->constraints[i]], selection)
+              : !o_test_wish_holds(problem, &problem->wishes[conflict->wishes[i - conflict->constraint_count]], selection)) {
+        break;
+      }
+    }
+
+    if (i == conflict->constraint_count + conflict->wish_count) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+/*
+The members are unbreakable constraints, granted wishes above the refused one and that one, and together they clash.
+A reduced conflict needs every one of them.
+*/
+static void o_test_conflict_check(const OrdoProblem *problem, const OrdoSolution *solution, uint32 wish, const OrdoConflict *conflict) {
+  boolean refused_listed = FALSE;
+  uint32  i;
+
+  for (i = 0U; i < conflict->constraint_count; i++) {
+    O_TEST_REQUIRE(!o_test_constraint_wished(problem, conflict->constraints[i]));
+  }
+
+  for (i = 0U; i < conflict->wish_count; i++) {
+    const uint32 member = conflict->wishes[i];
+
+    refused_listed = refused_listed || member == wish ? TRUE : FALSE;
+    O_TEST_REQUIRE(member == wish || (wish != ORDO_INDEX_NONE && member < wish && solution->wish_states[member] == OWS_GRANTED));
+  }
+
+  O_TEST_REQUIRE(refused_listed == (wish != ORDO_INDEX_NONE ? TRUE : FALSE));
+  O_TEST_REQUIRE(o_test_conflict_clashes(problem, conflict, ORDO_INDEX_NONE));
+
+  for (i = 0U; conflict->reduced && i < conflict->constraint_count + conflict->wish_count; i++) {
+    O_TEST_REQUIRE(!o_test_conflict_clashes(problem, conflict, i));
+  }
+}
+
+/* Explains whatever the solution refused. Returns how many of the conflicts were not reduced. */
+static uint32 o_test_conflicts_check(NexusDataArena *arena, const OrdoProblem *problem, const OrdoSolution *solution, uint64 step_limit) {
+  uint32 unreduced = 0U;
+  uint32 wish;
+
+  if (solution->status == OSS_IMPOSSIBLE) {
+    const OrdoConflict conflict = ordo_conflict_compute(arena, problem, solution, ORDO_INDEX_NONE, step_limit);
+
+    o_test_conflict_check(problem, solution, ORDO_INDEX_NONE, &conflict);
+
+    return conflict.reduced ? 0U : 1U;
+  }
+
+  for (wish = 0U; solution->wish_states != NULL && wish < problem->wish_count; wish++) {
+    if (solution->wish_states[wish] == OWS_REFUSED) {
+      const OrdoConflict conflict = ordo_conflict_compute(arena, problem, solution, wish, step_limit);
+
+      o_test_conflict_check(problem, solution, wish, &conflict);
+      unreduced += conflict.reduced ? 0U : 1U;
+    }
+  }
+
+  return unreduced;
+}
+
 static void o_test_problem_check(const OTestProblem *test, uint32 *impossible) {
   NexusDataArena arena;
   OrdoSolution   solution;
@@ -523,6 +761,8 @@ static void o_test_problem_check(const OTestProblem *test, uint32 *impossible) {
     }
   }
 
+  /* No small step limit is set, so every conflict is reduced. */
+  O_TEST_REQUIRE(o_test_conflicts_check(&arena, &test->problem, &solution, 0U) == 0U);
   nexus_data_arena_release(&arena);
 }
 
@@ -662,6 +902,34 @@ static void o_test_step_limits(void) {
   O_TEST_REQUIRE(gave_up > 100U);
 }
 
+/* A limit cuts shrinking short: the conflict still clashes, and says that it may hold more than it needs. */
+static void o_test_conflict_step_limits(void) {
+  NexusRandomGenerator generator;
+  uint32               unreduced = 0U;
+  uint32               round;
+
+  nexus_random_generator_initialize_pcg32(&generator, 289U, 1U);
+
+  for (round = 0U; round < O_TEST_DENSE_PROBLEM_COUNT / 4U && o_test_failures == 0; round++) {
+    NexusDataArena arena;
+    OTestProblem   test;
+    OrdoSolution   solution;
+    uint64         limit;
+
+    o_test_dense_generate(&generator, &test);
+    nexus_data_arena_initialize(&arena);
+    solution = ordo_solution_compute(&arena, &test.problem, 0U);
+
+    for (limit = 1U; limit <= 8U; limit++) {
+      unreduced += o_test_conflicts_check(&arena, &test.problem, &solution, limit);
+    }
+
+    nexus_data_arena_release(&arena);
+  }
+
+  O_TEST_REQUIRE(unreduced > 100U);
+}
+
 int main(void) {
   NexusDataArena arena;
 
@@ -672,8 +940,14 @@ int main(void) {
   o_test_version_preference(&arena);
   o_test_large_at_most_one(&arena);
   o_test_impossible_and_gave_up(&arena);
+  o_test_conflict_of_impossible(&arena);
+  o_test_conflict_of_refused_wish(&arena);
+#if NEXUS_DEVELOPER_MODE
+  o_test_conflict_programmer_errors(&arena);
+#endif
   o_test_random_problems();
   o_test_step_limits();
+  o_test_conflict_step_limits();
   nexus_data_arena_release(&arena);
 
   return o_test_failures == 0 ? 0 : 1;

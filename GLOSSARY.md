@@ -81,5 +81,13 @@ _Avoid_: Preference (which **Selection** uses for traits), soft constraint
 **Breakable**:
 Said of a **Constraint** that a **Wish** names: the only kind that may not hold in the answer.
 
+**Conflict**:
+**Constraints** and **Wishes** that cannot all hold: why a **Wish** was refused, or why a problem is impossible.
+_Avoid_: Core, explanation; and for one dead end of the search, which counts a **Step**
+
+**Reduced**:
+Said of a **Conflict** that stops clashing when any one member is dropped.
+_Avoid_: Minimal (there may be a smaller **Conflict** with other members)
+
 **Step**:
 One dead end a search runs into and learns from; what a step limit counts.
