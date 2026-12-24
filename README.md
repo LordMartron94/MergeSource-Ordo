@@ -95,7 +95,9 @@ for (;;) {
 results = ordo_search_results_get(&arena, search);
 ```
 
-This version tries every assembly, so it takes only problems within `exhaustive_limit`, and no bounds yet.
+Problems too large to try fully are searched by climbing from the best found, so stop on your own time limit. Where
+the roles can be filled in at most `exhaustive_limit` ways, every assembly is tried after that and the best is proven.
+This version takes no bounds yet.
 [`extensions/search/examples/`](./extensions/search/examples) picks PC parts under a budget.
 
 ## Dependencies and build

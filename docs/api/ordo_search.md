@@ -29,9 +29,13 @@ item is in one assembly twice. To let one thing fill two places, give it two ite
 
 The same problem, settings and calls, with the same batch capacities and measures, give the
 same batches and results on every machine.
-This version tries every assembly, so it searches only problems within exhaustive_limit, and it
-does not take bounds, a difference above 1 or a spread yet. ordo_search_start_add and
-ordo_search_measures_update are declared but not defined yet.
+After the starting assemblies the search climbs: it changes one place or two of the best it
+has reached, and when that stops finding better it goes on from a disturbed copy of the best
+of all. It asks no assembly twice within its memory of the last 131072 (fewer above 8
+places), so within exhaustive_limit, where it goes on to try every other one, none twice at
+all.
+This version does not take bounds, a difference above 1 or a spread yet.
+ordo_search_measures_update is declared but not defined yet.
 
 **Layer:** an Ordo Extension, above the core.
 
@@ -189,10 +193,11 @@ typedef struct OrdoSearchSettings {
   */
   real64 spread;
   /*
-  When roles can be filled in at most this many ways, the search tries every assembly, after
-  which ordo_search_ask returns 0. The ways are counted as the product over the roles of the
-  ways to pick each role's items on its own, rules and shared items ignored. Above the limit
-  ordo_search_ask returns 0 at once. Default 100000000.
+  When roles can be filled in at most this many ways, the search tries good assemblies first
+  and then every other one, after which ordo_search_ask returns 0. The ways are counted as the
+  product over the roles of the ways to pick each role's items on its own, rules and shared
+  items ignored. Default 100000000; 1 keeps the search from ever doing so, unless there is only
+  one way.
   */
   uint64 exhaustive_limit;
 } OrdoSearchSettings;
@@ -241,14 +246,23 @@ extern boolean ordo_search_start_add(OrdoSearch *search, const uint32 *assembly)
 
 ordo_search_start_add names an assembly to try early, such as one found before.
 
-It is handed out by a later ordo_search_ask and scored like any other. Places may be given
-in any order within a role. A place holding ORDO_SEARCH_NONE is filled by the search, so
-that an assembly which lost an item can still be started from.
+It is handed out by a later ordo_search_ask and scored like any other, in the order added
+and before the climb goes on. Places may be given in any order within a role. A place holding
+ORDO_SEARCH_NONE is filled by the search, so that an assembly which lost an item can still
+be started from. One already asked is not asked again, and once the search is trying every
+assembly a start comes when that reaches it.
 
 **Returns:**
 
 FALSE, adding nothing, when the items given break a role or a rule that no filling of
-the empty places can mend.
+the empty places can mend; also when the search for a filling gave up, after a million tries.
+
+**Ownership:**
+
+the items are copied into the search's arena, so do not release that arena to a mark
+taken before this call while the search is in use.
+
+**Errors:** a NULL argument or an item number of item_count or more is a programmer error (asserts).
 
 ### `ordo_search_ask`
 
@@ -266,7 +280,10 @@ keeps the rules.
 
 - `out_assemblies` room for capacity assemblies, one after another
 
-**Returns:** how many were written, at most capacity.
+**Returns:**
+
+how many were written, at most capacity. It may be fewer while more remain: the
+climb waits for the scores of the starting assemblies.
 
 **Errors:**
 
