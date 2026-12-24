@@ -109,3 +109,12 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
+
+## API reference
+
+The [API reference](docs/api/README.md) is generated from the public headers. To read it in a browser, run
+this from the Ordo directory and open the address it prints. It needs Python 3.9 or later and no packages.
+
+```sh
+python3 docs/api/serve.py
+```
