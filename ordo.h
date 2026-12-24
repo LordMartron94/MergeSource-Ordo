@@ -90,6 +90,7 @@ typedef struct OrdoOrder {
 
 /*
 Summary: a state in words, for a report: "ordered", "unneeded", "unavailable", "in a cycle" or "blocked".
+Returns: the words, never NULL.
 Ownership: a static string.
 Errors: a value outside OrdoNodeState is a programmer error (asserts).
 */
@@ -193,7 +194,12 @@ typedef struct OrdoLevelGroups {
 
 /*
 Summary: ordo_level_group_compute lists the nodes of each level of ordo_level_compute.
-Params, Ownership, Errors, Thread-safety: as ordo_level_compute.
+Params:
+  order  as for ordo_level_compute
+Returns: the groups.
+Ownership: graph and order are borrowed and only read. The result lives in arena until the caller releases it.
+Errors: the same programmer errors as ordo_successor_compute (assert).
+Thread-safety: as ordo_level_compute.
 Complexity: O(n + e) for n nodes and e edges.
 */
 extern OrdoLevelGroups ordo_level_group_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
@@ -211,7 +217,16 @@ Description:
   A node is ready when every node with an accepted edge to it has finished. While a worker is free, take; report each
   taken node with finish when its work succeeds, or fail when it does not. When take gives FALSE and no taken node is
   left to report, the run is over.
-
+Params:
+  order  the result of ordo_order_compute for this graph, unchanged
+Returns: the set, never NULL.
+Ownership: the set borrows graph, its arrays and order's arrays, which must stay unchanged and alive while it is
+  used. The set lives in arena and also holds memory of its own: call ordo_ready_set_destroy before releasing the
+  arena.
+Errors: the same programmer errors as ordo_successor_compute (assert).
+Thread-safety: callers synchronize access to each set and its arena.
+Complexity: O(n + e) for n nodes and e edges.
+Example:
     set = ordo_ready_set_create(&arena, &graph, &order);
     for (;;) {
       for (; running < workers && ordo_ready_set_take(set, &node); running++) {
@@ -229,16 +244,6 @@ Description:
       }
     }
     ordo_ready_set_destroy(set);
-
-Params:
-  order  the result of ordo_order_compute for this graph, unchanged
-Returns: the set, never NULL.
-Ownership: the set borrows graph, its arrays and order's arrays, which must stay unchanged and alive while it is
-  used. The set lives in arena and also holds memory of its own: call ordo_ready_set_destroy before releasing the
-  arena.
-Errors: the same programmer errors as ordo_successor_compute (assert).
-Thread-safety: callers synchronize access to each set and its arena.
-Complexity: O(n + e) for n nodes and e edges.
 */
 extern OrdoReadySet *ordo_ready_set_create(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
 
@@ -250,13 +255,15 @@ Summary: ordo_ready_set_take gives the ready node that comes first in the order,
 Params:
   out_node  out; ORDO_NODE_NONE when none is ready
 Returns: FALSE when none is ready now.
+Ownership: borrows set for the call.
 Errors: a NULL argument is a programmer error (asserts).
-Complexity: O(log n).
+Complexity: O(log n), and once per skipped node the work of finishing it.
 */
 extern boolean ordo_ready_set_take(OrdoReadySet *set, uint32 *out_node);
 
 /*
 Summary: ordo_ready_set_finish says a taken node is done, which can make others ready.
+Ownership: borrows set for the call.
 Errors: a NULL set, or a node that was not taken or is finished already, is a programmer error (asserts).
 Complexity: O(s log n) for s successors.
 */
@@ -270,7 +277,7 @@ Description:
 Returns: the nodes this failure newly skips, lowest number first, without the failed node itself.
 Ownership: the list lives in the set's arena.
 Errors: as ordo_ready_set_finish.
-Complexity: O(n + e) for n nodes and e edges.
+Complexity: O((n + e) log n) for n nodes and e edges.
 */
 extern OrdoNodeList ordo_ready_set_fail(OrdoReadySet *set, uint32 node);
 

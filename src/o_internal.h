@@ -10,7 +10,7 @@ typedef struct OAdjacency {
   uint32 *edges;
 } OAdjacency;
 
-/* Orders uint64 keys, smallest first, for a Nexus priority queue. */
+/* Orders uint64 keys, smallest first, for a Nexus priority queue. Ordo's until a second Library needs it. */
 static NEXUS_MAYBE_UNUSED int32 o_key_compare(const void *left, const void *right, void *user_data) {
   const uint64 left_key  = *(const uint64 *)left;
   const uint64 right_key = *(const uint64 *)right;

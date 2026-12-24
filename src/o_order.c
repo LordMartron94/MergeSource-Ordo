@@ -5,7 +5,9 @@
 #include "./o_internal.h"
 
 /* A key that sorts ascending from the highest priority, then from the lowest number. */
-static uint64 o_order_ready_key(uint32 priority, uint32 node) {
+static uint64 o_order_ready_key(const OrdoGraph *graph, uint32 node) {
+  const uint32 priority = graph->priorities != NULL ? graph->priorities[node] : 0U;
+
   return ((uint64)(0xFFFFFFFFU - priority) << 32) | (uint64)node;
 }
 
@@ -420,7 +422,7 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
 
   for (node = 0U; node < node_count; node++) {
     if (states[node] == ONS_ORDERED && waiting[node] == 0U) {
-      key = o_order_ready_key(graph->priorities != NULL ? graph->priorities[node] : 0U, node);
+      key = o_order_ready_key(graph, node);
       (void)nexus_data_priority_queue_push(ready, &key);
     }
   }
@@ -439,7 +441,7 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
       waiting[next]--;
 
       if (waiting[next] == 0U) {
-        key = o_order_ready_key(graph->priorities != NULL ? graph->priorities[next] : 0U, next);
+        key = o_order_ready_key(graph, next);
         (void)nexus_data_priority_queue_push(ready, &key);
       }
     }
