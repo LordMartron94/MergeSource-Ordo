@@ -96,6 +96,17 @@ struct OrdoSearch {
   OsObjective *objectives;
   OsBound     *bounds;
 
+  /* The one rule that no filling of the roles can meet on its own, when there is just one. */
+  uint32 unmet_rule;
+
+  /*
+  The rules that stopped the attempts which filled the most places, noted while nothing that
+  keeps the rules has been found.
+  */
+  boolean *blocked;
+  uint32   blocked_depth;
+  boolean  noting;
+
   boolean *allowed; /* item_count per role */
 
   /* The walk over every assembly: the first walk.count places are filled. */
@@ -296,6 +307,71 @@ static void os_search_rules_copy(OrdoSearch *search, NexusDataArena *arena, cons
   }
 }
 
+static int32 os_search_weight_compare(const void *left, const void *right, void *user_data) {
+  int32 a = *(const int32 *)left;
+  int32 b = *(const int32 *)right;
+
+  (void)user_data;
+
+  if (a == b) {
+    return 0;
+  }
+
+  return a < b ? -1 : 1;
+}
+
+/*
+Summary: finds the rules that the roles' allowed items cannot meet: the least and the most their
+  sum can be, taking each role's places on its own, lies outside the range.
+Description: a rule that only its exact sums rule out, or only with another, is not found.
+*/
+static void os_search_unmet_find(OrdoSearch *search, NexusDataArena *arena) {
+  NexusDataArray sorted;
+  int32         *weights;
+  uint32         unmet = 0U;
+  uint32         rule_at;
+  uint32         role_at;
+  uint32         i;
+
+  search->unmet_rule = ORDO_SEARCH_NONE;
+
+  if (search->short_role != ORDO_SEARCH_NONE) {
+    return;
+  }
+
+  weights = (int32 *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(int32));
+
+  for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
+    int64 least = 0;
+    int64 most  = 0;
+
+    for (role_at = 0U; role_at < search->role_count; role_at++) {
+      const OsRole *role = &search->roles[role_at];
+
+      for (i = 0U; i < role->item_count; i++) {
+        weights[i] = search->weights[((uint_large)role->items[i] * search->rule_count) + rule_at];
+      }
+
+      sorted = nexus_data_array_view_create(weights, NEXUS_SIZEOF(int32), role->item_count);
+      nexus_data_array_sort(&sorted, os_search_weight_compare, NULL);
+
+      for (i = 0U; i < role->count; i++) {
+        least += weights[i];
+        most += weights[role->item_count - 1U - i];
+      }
+    }
+
+    if (least > search->rules[rule_at].maximum || most < search->rules[rule_at].minimum) {
+      search->unmet_rule = rule_at;
+      unmet++;
+    }
+  }
+
+  if (unmet != 1U) {
+    search->unmet_rule = ORDO_SEARCH_NONE;
+  }
+}
+
 static uint64 os_search_band_width(real64 tolerance) {
   real64 units = tolerance * OS_SEARCH_MANTISSA_UNITS;
 
@@ -472,6 +548,8 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   os_search_rules_copy(search, arena, problem);
   os_search_objectives_copy(search, arena, problem);
   os_search_bounds_copy(search, arena, problem);
+  os_search_unmet_find(search, arena);
+  search->blocked = (boolean *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(boolean));
 
   search->enumerate = os_search_ways_within(search, chosen.exhaustive_limit > 0U ? chosen.exhaustive_limit : OS_SEARCH_EXHAUSTIVE_DEFAULT, &ways);
   search->exhausted = search->short_role != ORDO_SEARCH_NONE ? TRUE : FALSE;
@@ -540,10 +618,23 @@ static void os_search_item_drop(const OrdoSearch *search, OsPartial *partial, ui
   partial->count--;
 }
 
+/* Summary: remembers that the rule stopped an attempt which had filled depth places. */
+static void os_search_blocked_note(OrdoSearch *search, uint32 rule_at, uint32 depth) {
+  if (depth > search->blocked_depth) {
+    nexus_memory_bytes_clear(search->blocked, (uint_large)search->rule_count * NEXUS_SIZEOF(boolean));
+    search->blocked_depth = depth;
+  }
+
+  if (depth == search->blocked_depth) {
+    search->blocked[rule_at] = TRUE;
+  }
+}
+
 /* Summary: counts item into one more place, unless some rule could then no longer be kept. */
-static boolean os_search_item_take(const OrdoSearch *search, OsPartial *partial, uint32 item) {
+static boolean os_search_item_take(OrdoSearch *search, OsPartial *partial, uint32 item) {
   const int32 *weights   = &search->weights[(uint_large)item * search->rule_count];
   int64        remaining = (int64)(search->place_count - partial->count - 1U);
+  boolean      fits      = TRUE;
   uint32       rule_at;
 
   for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
@@ -551,13 +642,21 @@ static boolean os_search_item_take(const OrdoSearch *search, OsPartial *partial,
     int64         sum  = partial->sums[rule_at] + weights[rule_at];
 
     if (sum + (remaining * rule->lowest_weight) > rule->maximum || sum + (remaining * rule->highest_weight) < rule->minimum) {
-      return FALSE;
+      fits = FALSE;
+
+      if (!search->noting) {
+        break;
+      }
+
+      os_search_blocked_note(search, rule_at, partial->count);
     }
   }
 
-  os_search_item_add(search, partial, item);
+  if (fits) {
+    os_search_item_add(search, partial, item);
+  }
 
-  return TRUE;
+  return fits;
 }
 
 /* Summary: a number below bound. Its slight bias towards low numbers does not matter here. */
@@ -1054,7 +1153,8 @@ boolean ordo_search_start_add(OrdoSearch *search, const uint32 *assembly) {
   NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_start_add: search is NULL");
   NEXUS_PROGRAM_PRECONDITION(assembly != NULL, "search_start_add: assembly is NULL");
 
-  fill = &search->fill;
+  fill           = &search->fill;
+  search->noting = FALSE; /* what stops a start may be its own items */
   os_search_partial_clear(search, fill);
 
   for (place = 0U; place < search->place_count; place++) {
@@ -1102,6 +1202,8 @@ uint32 ordo_search_ask(OrdoSearch *search, uint32 *out_assemblies, uint32 capaci
   NEXUS_PROGRAM_PRECONDITION(out_assemblies != NULL, "search_ask: out_assemblies is NULL");
   NEXUS_PROGRAM_PRECONDITION(capacity > 0U, "search_ask: capacity is 0");
   NEXUS_PROGRAM_PRECONDITION(search->pending == 0U, "search_ask: the last batch was not told");
+
+  search->noting = search->seen_count == 0U && search->scored == 0U ? TRUE : FALSE;
 
   /* The walk stays one ahead, so that the batch that ends it is known to be the last. */
   if (search->enumerate && !search->primed && !search->exhausted) {
@@ -1508,8 +1610,11 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
   real64           *measures;
   boolean          *missed;
   real64            shortfall;
-  uint32            rank;
-  uint32            bound_at;
+  uint32           *broken;
+
+  uint32 rank;
+  uint32 bound_at;
+  uint32 rule_at;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "search_results_get: arena is NULL");
   NEXUS_PROGRAM_PRECONDITION(search != NULL, "search_results_get: search is NULL");
@@ -1547,6 +1652,22 @@ OrdoSearchResults ordo_search_results_get(NexusDataArena *arena, const OrdoSearc
     results.status = results.complete ? OSST_IMPOSSIBLE : OSST_NONE_FOUND;
   } else {
     results.status = os_search_missed_count(search, measures, &shortfall) == 0U ? OSST_FOUND : OSST_CLOSEST;
+  }
+
+  broken               = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->rule_count * NEXUS_SIZEOF(uint32));
+  results.broken_rules = broken;
+
+  if (results.status == OSST_IMPOSSIBLE && search->unmet_rule != ORDO_SEARCH_NONE) {
+    broken[results.broken_rule_count++] = search->unmet_rule;
+  }
+
+  /* Nothing handed out, waiting or about to be, keeps the rules: say which stood in the way. */
+  if (results.status == OSST_NONE_FOUND && search->seen_count == 0U && search->pending == 0U && !search->ready) {
+    for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
+      if (search->blocked[rule_at]) {
+        broken[results.broken_rule_count++] = rule_at;
+      }
+    }
   }
 
   return results;
