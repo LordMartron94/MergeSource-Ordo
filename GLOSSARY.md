@@ -108,3 +108,27 @@ A quantity of a **Candidate** that can have a minimum.
 **Admissible**:
 Said of a **Candidate** that has every required **Trait** and reaches every minimum. Only these are ranked.
 _Avoid_: Eligible, valid
+
+## Search
+
+**Assembly**:
+One filled set of places, each holding an **Item**, no **Item** twice.
+_Avoid_: Team, build, combination
+
+**Role**:
+A number of places that the same **Items** may fill. Order within a **Role** means nothing.
+_Avoid_: Slot, group
+
+**Rule**:
+A sum over the **Items** of an **Assembly** that every **Assembly** keeps within a range.
+_Avoid_: Constraint (which is **Solving**'s)
+
+**Measure**:
+A number the caller computes for an **Assembly**.
+_Avoid_: Score, **Metric** (which belongs to **Selection**)
+
+**Objective**:
+One rank of how **Assemblies** are ordered: a **Measure**, a direction, and which values tie.
+
+**Band**:
+A fixed range of values of a **Measure** that tie under an **Objective**.
