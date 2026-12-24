@@ -4,19 +4,6 @@
 
 #include "./o_internal.h"
 
-static int32 o_order_ready_compare(const void *left, const void *right, void *user_data) {
-  const uint64 left_key  = *(const uint64 *)left;
-  const uint64 right_key = *(const uint64 *)right;
-
-  (void)user_data;
-
-  if (left_key == right_key) {
-    return 0;
-  }
-
-  return left_key < right_key ? -1 : 1;
-}
-
 /* A key that sorts ascending from the highest priority, then from the lowest number. */
 static uint64 o_order_ready_key(uint32 priority, uint32 node) {
   return ((uint64)(0xFFFFFFFFU - priority) << 32) | (uint64)node;
@@ -85,12 +72,12 @@ static uint32 o_order_components_find(NexusDataArena *scratch, const OrdoGraph *
   uint32 root;
   uint32 node;
 
-  visit  = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
-  lowest = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
-  cursor = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
-  path   = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
-  stack  = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
-  open   = (boolean *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(boolean));
+  visit  = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
+  lowest = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
+  cursor = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
+  path   = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
+  stack  = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
+  open   = (boolean *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(boolean));
 
   stack_length    = 0U;
   visit_count     = 0U;
@@ -213,13 +200,13 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   nexus_data_arena_initialize(&scratch);
   outgoing = o_adjacency_create(&scratch, graph, FALSE);
 
-  nodes    = (uint32 *)o_array_allocate(arena, node_count, NEXUS_SIZEOF(uint32));
-  states   = (OrdoNodeState *)o_array_allocate(arena, node_count, NEXUS_SIZEOF(OrdoNodeState));
-  causes   = (uint32 *)o_array_allocate(arena, node_count, NEXUS_SIZEOF(uint32));
-  via      = (uint32 *)o_array_allocate(arena, node_count, NEXUS_SIZEOF(uint32));
-  cycle_of = (uint32 *)o_array_allocate(arena, node_count, NEXUS_SIZEOF(uint32));
-  needed   = (boolean *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(boolean));
-  queue    = (uint32 *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(uint32));
+  nodes    = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  states   = (OrdoNodeState *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(OrdoNodeState));
+  causes   = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  via      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  cycle_of = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  needed   = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(boolean));
+  queue    = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(uint32));
 
   /* Needed: the wanted nodes, then everything they require. */
   for (node = 0U; node < node_count; node++) {
@@ -234,11 +221,11 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   }
 
   /* A component is a tangle when it has several nodes, or one with an edge to itself. */
-  component        = (uint32 *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(uint32));
+  component        = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(uint32));
   component_count  = o_order_components_find(&scratch, graph, &outgoing, needed, component);
-  component_size   = (uint32 *)o_array_allocate(&scratch, component_count, NEXUS_SIZEOF(uint32));
-  component_cycle  = (uint32 *)o_array_allocate(&scratch, component_count, NEXUS_SIZEOF(uint32));
-  component_looped = (boolean *)o_array_allocate(&scratch, component_count, NEXUS_SIZEOF(boolean));
+  component_size   = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)component_count * NEXUS_SIZEOF(uint32));
+  component_cycle  = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)component_count * NEXUS_SIZEOF(uint32));
+  component_looped = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)component_count * NEXUS_SIZEOF(boolean));
 
   for (node = 0U; node < node_count; node++) {
     component_size[component[node]]++;
@@ -265,8 +252,8 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
     }
   }
 
-  cycles = (OrdoCycle *)o_array_allocate(arena, cycle_count, NEXUS_SIZEOF(OrdoCycle));
-  parent = (uint32 *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(uint32));
+  cycles = (OrdoCycle *)nexus_data_arena_allocate(arena, (uint_large)cycle_count * NEXUS_SIZEOF(OrdoCycle));
+  parent = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(uint32));
 
   for (node = 0U; node < node_count; node++) {
     if (cycle_of[node] != ORDO_NODE_NONE) {
@@ -276,10 +263,10 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
     parent[node] = ORDO_NODE_NONE;
   }
 
-  members = (uint32 **)o_array_allocate(&scratch, cycle_count, NEXUS_SIZEOF(uint32 *));
+  members = (uint32 **)nexus_data_arena_allocate(&scratch, (uint_large)cycle_count * NEXUS_SIZEOF(uint32 *));
 
   for (c = 0U; c < cycle_count; c++) {
-    members[c]             = (uint32 *)o_array_allocate(arena, cycles[c].member_count, NEXUS_SIZEOF(uint32));
+    members[c]             = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)cycles[c].member_count * NEXUS_SIZEOF(uint32));
     cycles[c].members      = members[c];
     cycles[c].member_count = 0U;
   }
@@ -331,7 +318,7 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
       length++;
     }
 
-    path = (uint32 *)o_array_allocate(arena, length, NEXUS_SIZEOF(uint32));
+    path = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)length * NEXUS_SIZEOF(uint32));
 
     cycles[c].path        = path;
     cycles[c].path_length = length;
@@ -380,11 +367,11 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   }
 
   /* An edge is kept when it joins two ordered nodes; a preferred one must also survive the test below. */
-  kept                = (boolean *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(boolean));
-  preference_keys     = (uint64 *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(uint64));
-  scratch_keys        = (uint64 *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(uint64));
-  preferences         = (uint32 *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(uint32));
-  scratch_preferences = (uint32 *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(uint32));
+  kept                = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(boolean));
+  preference_keys     = (uint64 *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(uint64));
+  scratch_keys        = (uint64 *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(uint64));
+  preferences         = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(uint32));
+  scratch_preferences = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(uint32));
   preference_count    = 0U;
 
   for (i = 0U; i < graph->edge_count; i++) {
@@ -406,8 +393,8 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   /* The sort is stable, so equal priorities stay in array order. */
   nexus_data_keys_radix_sort(preference_keys, preferences, preference_count, scratch_keys, scratch_preferences);
 
-  visited       = (uint32 *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(uint32));
-  dropped       = (uint32 *)o_array_allocate(arena, preference_count, NEXUS_SIZEOF(uint32));
+  visited       = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  dropped       = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)preference_count * NEXUS_SIZEOF(uint32));
   dropped_count = 0U;
 
   for (c = 0U; c < preference_count; c++) {
@@ -421,7 +408,7 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
   }
 
   /* Kahn's algorithm over the kept edges, taking the ready node with the smallest key. */
-  waiting = (uint32 *)o_array_allocate(&scratch, node_count, NEXUS_SIZEOF(uint32));
+  waiting = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)node_count * NEXUS_SIZEOF(uint32));
 
   for (i = 0U; i < graph->edge_count; i++) {
     if (kept[i]) {
@@ -429,11 +416,11 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
     }
   }
 
-  ready = nexus_data_priority_queue_create(NEXUS_SIZEOF(uint64), (uint_large)node_count + 1U, o_order_ready_compare, NULL);
+  ready = nexus_data_priority_queue_create(NEXUS_SIZEOF(uint64), (uint_large)node_count + 1U, o_key_compare, NULL);
 
   for (node = 0U; node < node_count; node++) {
     if (states[node] == ONS_ORDERED && waiting[node] == 0U) {
-      key = o_order_ready_key(graph->priorities[node], node);
+      key = o_order_ready_key(graph->priorities != NULL ? graph->priorities[node] : 0U, node);
       (void)nexus_data_priority_queue_push(ready, &key);
     }
   }
@@ -452,7 +439,7 @@ OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *graph, cons
       waiting[next]--;
 
       if (waiting[next] == 0U) {
-        key = o_order_ready_key(graph->priorities[next], next);
+        key = o_order_ready_key(graph->priorities != NULL ? graph->priorities[next] : 0U, next);
         (void)nexus_data_priority_queue_push(ready, &key);
       }
     }

@@ -25,12 +25,12 @@ OrdoSuccessors ordo_successor_compute(NexusDataArena *arena, const OrdoGraph *gr
 
   nexus_data_arena_initialize(&scratch);
   outgoing         = o_adjacency_create(&scratch, graph, FALSE);
-  dropped          = (boolean *)o_array_allocate(&scratch, graph->edge_count, NEXUS_SIZEOF(boolean));
-  last_predecessor = (uint32 *)o_array_allocate(&scratch, graph->node_count, NEXUS_SIZEOF(uint32));
+  dropped          = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)graph->edge_count * NEXUS_SIZEOF(boolean));
+  last_predecessor = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
 
-  offsets            = (uint32 *)o_array_allocate(arena, (uint_large)graph->node_count + 1U, NEXUS_SIZEOF(uint32));
-  nodes              = (uint32 *)o_array_allocate(arena, graph->edge_count, NEXUS_SIZEOF(uint32));
-  predecessor_counts = (uint32 *)o_array_allocate(arena, graph->node_count, NEXUS_SIZEOF(uint32));
+  offsets            = (uint32 *)nexus_data_arena_allocate(arena, ((uint_large)graph->node_count + 1U) * NEXUS_SIZEOF(uint32));
+  nodes              = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)graph->edge_count * NEXUS_SIZEOF(uint32));
+  predecessor_counts = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
 
   for (i = 0U; i < order->dropped_count; i++) {
     NEXUS_PROGRAM_PRECONDITION(order->dropped[i] < graph->edge_count, "successor_compute: the order is not of this graph");

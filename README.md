@@ -30,7 +30,13 @@ nexus_data_arena_release(&arena);
 - `ordo_level_compute` gives each ordered node the length of the longest chain leading to it.
 - `ordo_successor_compute` gives each node its successors and a count of predecessors, so you can start a node when the
   count you hold for it reaches 0.
-- `ordo_reach_needs` and `ordo_reach_dependents` mark everything some nodes require, or that requires them.
+- `ordo_reach_needs` and `ordo_reach_dependents` mark everything some nodes require, or that requires them, and
+  `ordo_reach_list_compute` turns the marks into a list.
+- An `OrdoReadySet` hands out the nodes to run as their predecessors finish, and skips what requires a failed one;
+  [`ordo.h`](./ordo.h) shows the loop.
+- `ordo_level_group_compute` lists the nodes of each level.
+- `ordo_node_state_name_get` puts a state in words.
+- A graph's `priorities` may be `NULL`: all nodes are then equal.
 - Results live in the Nexus arena you pass. There is no runtime, logging or global state.
 - Each preferred edge costs one search of the graph, so very many of them on a large graph are slow.
 

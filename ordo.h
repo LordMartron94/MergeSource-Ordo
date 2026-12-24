@@ -13,6 +13,12 @@ Layer: above Nexus.
 
 #define ORDO_NODE_NONE 0xFFFFFFFFU
 
+/* Summary: some nodes of a graph. Ownership: the array lives in the arena it was made in. */
+typedef struct OrdoNodeList {
+  const uint32 *nodes;
+  uint32        count;
+} OrdoNodeList;
+
 /* -------------------------------------------------------------------------- */
 /* ORDERING                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -24,8 +30,8 @@ typedef enum OrdoEdgeKind {
 } OrdoEdgeKind;
 
 typedef struct OrdoEdge {
-  uint32       from;
-  uint32       to;
+  uint32       from; /* comes first: for a requires edge, what `to` needs */
+  uint32       to;   /* comes after `from` */
   OrdoEdgeKind kind;
   uint32       priority; /* preferred edges only: higher is tried first; equal: earlier in the array */
 } OrdoEdge;
@@ -33,7 +39,7 @@ typedef struct OrdoEdge {
 /* Summary: a graph in the caller's arrays. Ownership: borrowed and only read. */
 typedef struct OrdoGraph {
   uint32          node_count;
-  const uint32   *priorities; /* one per node, never NULL: higher goes first among ready nodes; equal: lower number */
+  const uint32   *priorities; /* one per node: higher goes first among ready nodes; equal: lower number. NULL: all equal */
   uint32          edge_count;
   const OrdoEdge *edges; /* may be NULL when edge_count is 0 */
 } OrdoGraph;
@@ -83,6 +89,13 @@ typedef struct OrdoOrder {
 } OrdoOrder;
 
 /*
+Summary: a state in words, for a report: "ordered", "unneeded", "unavailable", "in a cycle" or "blocked".
+Ownership: a static string.
+Errors: a value outside OrdoNodeState is a programmer error (asserts).
+*/
+extern const char *ordo_node_state_name_get(OrdoNodeState state);
+
+/*
 Summary: ordo_order_compute orders every node of graph that can run and explains the others.
 Description:
   A node is needed when it is wanted or a needed node requires it, directly or not. A needed node's
@@ -104,7 +117,7 @@ Returns: the order; see OrdoOrder.
 Ownership: graph and options are borrowed and only read. The result lives in arena until the caller
   releases it.
 Errors:
-  A NULL arena, graph or priorities, a NULL edges with a nonzero edge_count, an edge naming a node
+  A NULL arena or graph, a NULL edges with a nonzero edge_count, an edge naming a node
   outside the graph and an unknown edge kind are programmer errors (assert). There are no error codes.
 Thread-safety: callers synchronize access to the arena; graphs may be shared between threads.
 Complexity: O((n + e) log n) for n nodes and e edges, plus O(p * (n + e)) for p preferred edges.
@@ -114,7 +127,8 @@ extern OrdoOrder ordo_order_compute(NexusDataArena *arena, const OrdoGraph *grap
 /*
 Summary: the accepted edges of an order as each node's successors, for running nodes in parallel.
 Description:
-  An edge is accepted when it joins two ordered nodes and is not a dropped preferred edge. The successors of node n
+  An edge is accepted when it joins two ordered nodes and is not a dropped preferred edge. To run a graph, use an
+  OrdoReadySet, or these lists to do the counting yourself. The successors of node n
   are nodes[offsets[n]] .. nodes[offsets[n + 1] - 1], each listed once, in the order of its first accepted edge in
   the graph. To run the graph, copy predecessor_counts, start the nodes of the order whose count is 0, and as each
   node finishes, count down its successors and start those that reach 0. Start only nodes of the order: a node left
@@ -141,7 +155,7 @@ Params:
 Returns: the successor lists; a node that is not ordered has none, and a count of 0.
 Ownership: graph and order are borrowed and only read. The result lives in arena until the caller releases it.
 Errors:
-  A NULL arena, graph, order or priorities, a NULL edges with a nonzero edge_count, an edge naming a node outside
+  A NULL arena, graph or order, a NULL edges with a nonzero edge_count, an edge naming a node outside
   the graph, an unknown edge kind and a dropped edge number outside the graph are programmer errors (assert).
 Thread-safety: callers synchronize access to the arena; the graph and order may be shared between threads.
 Complexity: O(n + e) for n nodes and e edges.
@@ -164,6 +178,107 @@ Complexity: O(n + e) for n nodes and e edges.
 extern const uint32 *ordo_level_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
 
 /*
+Summary: the ordered nodes grouped by level.
+Fields:
+  level_count  0 when no node is ordered
+  offsets      level_count + 1 entries: level n is nodes[offsets[n]] .. nodes[offsets[n + 1] - 1]
+  nodes        every ordered node, level 0 first; within a level in the order's sequence
+Ownership: every array lives in the arena passed to ordo_level_group_compute.
+*/
+typedef struct OrdoLevelGroups {
+  uint32        level_count;
+  const uint32 *offsets;
+  const uint32 *nodes;
+} OrdoLevelGroups;
+
+/*
+Summary: ordo_level_group_compute lists the nodes of each level of ordo_level_compute.
+Params, Ownership, Errors, Thread-safety: as ordo_level_compute.
+Complexity: O(n + e) for n nodes and e edges.
+*/
+extern OrdoLevelGroups ordo_level_group_compute(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
+
+/* -------------------------------------------------------------------------- */
+/* RUNNING                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/* Summary: which nodes of an order may start now, as others finish. */
+typedef struct OrdoReadySet OrdoReadySet;
+
+/*
+Summary: ordo_ready_set_create makes a ready set in which the nodes without predecessors are ready.
+Description:
+  A node is ready when every node with an accepted edge to it has finished. While a worker is free, take; report each
+  taken node with finish when its work succeeds, or fail when it does not. When take gives FALSE and no taken node is
+  left to report, the run is over.
+
+    set = ordo_ready_set_create(&arena, &graph, &order);
+    for (;;) {
+      for (; running < workers && ordo_ready_set_take(set, &node); running++) {
+        start(node);
+      }
+      if (running == 0U) {
+        break;
+      }
+      node = wait_for_one(&succeeded);
+      running--;
+      if (succeeded) {
+        ordo_ready_set_finish(set, node);
+      } else {
+        skipped = ordo_ready_set_fail(set, node);
+      }
+    }
+    ordo_ready_set_destroy(set);
+
+Params:
+  order  the result of ordo_order_compute for this graph, unchanged
+Returns: the set, never NULL.
+Ownership: the set borrows graph, its arrays and order's arrays, which must stay unchanged and alive while it is
+  used. The set lives in arena and also holds memory of its own: call ordo_ready_set_destroy before releasing the
+  arena.
+Errors: the same programmer errors as ordo_successor_compute (assert).
+Thread-safety: callers synchronize access to each set and its arena.
+Complexity: O(n + e) for n nodes and e edges.
+*/
+extern OrdoReadySet *ordo_ready_set_create(NexusDataArena *arena, const OrdoGraph *graph, const OrdoOrder *order);
+
+/* Summary: frees what the set holds outside its arena. Ownership: the set is invalid afterwards. Errors: NULL asserts. */
+extern void ordo_ready_set_destroy(OrdoReadySet *set);
+
+/*
+Summary: ordo_ready_set_take gives the ready node that comes first in the order, and removes it from the set.
+Params:
+  out_node  out; ORDO_NODE_NONE when none is ready
+Returns: FALSE when none is ready now.
+Errors: a NULL argument is a programmer error (asserts).
+Complexity: O(log n).
+*/
+extern boolean ordo_ready_set_take(OrdoReadySet *set, uint32 *out_node);
+
+/*
+Summary: ordo_ready_set_finish says a taken node is done, which can make others ready.
+Errors: a NULL set, or a node that was not taken or is finished already, is a programmer error (asserts).
+Complexity: O(s log n) for s successors.
+*/
+extern void ordo_ready_set_finish(OrdoReadySet *set, uint32 node);
+
+/*
+Summary: ordo_ready_set_fail says a taken node failed: what requires it is skipped.
+Description:
+  Every node that requires it, directly or not, is skipped: take never gives it, and it counts as finished when its
+  turn comes, so nodes only ordered or preferred after it can still run. Failures add up.
+Returns: the nodes this failure newly skips, lowest number first, without the failed node itself.
+Ownership: the list lives in the set's arena.
+Errors: as ordo_ready_set_finish.
+Complexity: O(n + e) for n nodes and e edges.
+*/
+extern OrdoNodeList ordo_ready_set_fail(OrdoReadySet *set, uint32 node);
+
+/* -------------------------------------------------------------------------- */
+/* REACHABILITY                                                               */
+/* -------------------------------------------------------------------------- */
+
+/*
 Summary: ordo_reach_needs marks the given nodes and everything they require, directly or not.
 Description:
   Only requires edges are followed. The order of a graph plays no part: an unavailable or cyclic node is marked like
@@ -173,7 +288,7 @@ Params:
 Returns: one boolean per node.
 Ownership: graph and nodes are borrowed and only read. The result lives in arena until the caller releases it.
 Errors:
-  A NULL arena, graph or priorities, a NULL edges or nodes with a nonzero count, a given node or an edge naming a
+  A NULL arena or graph, a NULL edges or nodes with a nonzero count, a given node or an edge naming a
   node outside the graph and an unknown edge kind are programmer errors (assert).
 Thread-safety: callers synchronize access to the arena; the graph may be shared between threads.
 Complexity: O(n + e + count) for n nodes and e edges.
@@ -192,3 +307,14 @@ Thread-safety: as ordo_reach_needs.
 Complexity: O(n + e + count) for n nodes and e edges.
 */
 extern const boolean *ordo_reach_dependents(NexusDataArena *arena, const OrdoGraph *graph, const uint32 *nodes, uint32 count);
+
+/*
+Summary: ordo_reach_list_compute turns what ordo_reach_needs or ordo_reach_dependents marked into a list.
+Params:
+  marks  one boolean per node
+Returns: the marked nodes, lowest number first.
+Ownership: marks is borrowed and only read. The list lives in arena until the caller releases it.
+Errors: a NULL arena, or NULL marks with a node_count above 0, is a programmer error (asserts).
+Complexity: O(node_count).
+*/
+extern OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean *marks, uint32 node_count);

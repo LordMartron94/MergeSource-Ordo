@@ -8,7 +8,6 @@ void o_graph_validate(const OrdoGraph *graph) {
   uint32 i;
 
   NEXUS_PROGRAM_PRECONDITION(graph != NULL, "graph is NULL");
-  NEXUS_PROGRAM_PRECONDITION(graph->priorities != NULL, "graph priorities is NULL");
   NEXUS_PROGRAM_PRECONDITION(graph->edges != NULL || graph->edge_count == 0U, "graph edges is NULL");
 
   for (i = 0U; i < graph->edge_count; i++) {

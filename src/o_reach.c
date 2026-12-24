@@ -13,7 +13,7 @@ void o_reach_spread(NexusDataArena *scratch, const OrdoGraph *graph, boolean *re
   uint32     i;
 
   adjacency    = o_adjacency_create(scratch, graph, dependents ? FALSE : TRUE);
-  queue        = (uint32 *)o_array_allocate(scratch, graph->node_count, NEXUS_SIZEOF(uint32));
+  queue        = (uint32 *)nexus_data_arena_allocate(scratch, (uint_large)graph->node_count * NEXUS_SIZEOF(uint32));
   queue_length = 0U;
 
   for (node = 0U; node < graph->node_count; node++) {
@@ -45,7 +45,7 @@ static const boolean *o_reach_compute(NexusDataArena *arena, const OrdoGraph *gr
   NEXUS_PROGRAM_PRECONDITION(nodes != NULL || count == 0U, "reach: nodes is NULL");
   o_graph_validate(graph);
 
-  reached = (boolean *)o_array_allocate(arena, graph->node_count, NEXUS_SIZEOF(boolean));
+  reached = (boolean *)nexus_data_arena_allocate(arena, (uint_large)graph->node_count * NEXUS_SIZEOF(boolean));
 
   for (i = 0U; i < count; i++) {
     NEXUS_PROGRAM_PRECONDITION(nodes[i] < graph->node_count, "reach: a given node is outside the graph");
@@ -66,4 +66,25 @@ const boolean *ordo_reach_needs(NexusDataArena *arena, const OrdoGraph *graph, c
 
 const boolean *ordo_reach_dependents(NexusDataArena *arena, const OrdoGraph *graph, const uint32 *nodes, uint32 count) {
   return o_reach_compute(arena, graph, nodes, count, TRUE);
+}
+
+OrdoNodeList ordo_reach_list_compute(NexusDataArena *arena, const boolean *marks, uint32 node_count) {
+  OrdoNodeList list;
+  uint32      *nodes;
+  uint32       node;
+
+  NEXUS_PROGRAM_PRECONDITION(arena != NULL && (marks != NULL || node_count == 0U), "reach_list_compute: NULL argument");
+
+  nodes      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)node_count * NEXUS_SIZEOF(uint32));
+  list.count = 0U;
+
+  for (node = 0U; node < node_count; node++) {
+    if (marks[node]) {
+      nodes[list.count++] = node;
+    }
+  }
+
+  list.nodes = nodes;
+
+  return list;
 }

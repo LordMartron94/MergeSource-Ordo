@@ -223,7 +223,7 @@ static void o_test_preferred_edge_closing_a_long_cycle(NexusDataArena *arena) {
 static void o_test_programmer_errors(NexusDataArena *arena) {
   jmp_buf         recovery_point;
   const uint32    priorities[2] = {0U, 0U};
-  const uint32    case_count    = 7U;
+  const uint32    case_count    = 6U;
   volatile uint32 refused       = 0U;
   volatile uint32 index;
 
@@ -232,16 +232,16 @@ static void o_test_programmer_errors(NexusDataArena *arena) {
     OrdoGraph graph;
 
     graph.node_count = 2U;
-    graph.priorities = index == 0U ? NULL : priorities;
+    graph.priorities = priorities;
     graph.edge_count = 1U;
-    graph.edges      = index == 1U ? NULL : &edge;
-    edge.from        = index == 2U ? 2U : 0U;
-    edge.to          = index == 3U ? 2U : 1U;
-    edge.kind        = index == 4U ? (OrdoEdgeKind)3 : OEK_REQUIRES;
+    graph.edges      = index == 0U ? NULL : &edge;
+    edge.from        = index == 1U ? 2U : 0U;
+    edge.to          = index == 2U ? 2U : 1U;
+    edge.kind        = index == 3U ? (OrdoEdgeKind)3 : OEK_REQUIRES;
 
     if (setjmp(recovery_point) == 0) {
       nexus_program_recovery_arm(&recovery_point);
-      (void)ordo_order_compute(index == 5U ? NULL : arena, index == 6U ? NULL : &graph, NULL);
+      (void)ordo_order_compute(index == 4U ? NULL : arena, index == 5U ? NULL : &graph, NULL);
     } else {
       refused++;
     }
@@ -917,6 +917,75 @@ static void o_test_random_graphs(void) {
 }
 
 /* A chain far deeper than a recursive search would survive, first open and then closed into one tangle. */
+/* The diamond 0 -> {1, 2} -> 3, with 4 unavailable and 5 requiring it, and no priorities. */
+static void o_test_running_and_lists(NexusDataArena *arena) {
+  const boolean  unavailable[6] = {FALSE, FALSE, FALSE, FALSE, TRUE, FALSE};
+  const OrdoEdge edges[5]       = {
+      {0U, 1U, OEK_REQUIRES, 0U}, {0U, 2U, OEK_REQUIRES, 0U}, {1U, 3U, OEK_REQUIRES, 0U}, {2U, 3U, OEK_REQUIRES, 0U}, {4U, 5U, OEK_REQUIRES, 0U}};
+  const uint32     grouped[4] = {0U, 1U, 2U, 3U};
+  OrdoOrderOptions options;
+  OrdoGraph        graph;
+  OrdoOrder        order;
+  OrdoLevelGroups  groups;
+  OrdoNodeList     list;
+  OrdoReadySet    *set;
+  uint32           first  = 0U;
+  uint32           second = 0U;
+  uint32           node   = 0U;
+
+  graph.node_count    = 6U;
+  graph.priorities    = NULL;
+  graph.edge_count    = 5U;
+  graph.edges         = edges;
+  options.unavailable = unavailable;
+  options.wanted      = NULL;
+  order               = ordo_order_compute(arena, &graph, &options);
+
+  O_TEST_REQUIRE(order.count == 4U);
+  o_test_nodes_require(order.nodes, grouped, 4U, __LINE__);
+  O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[0]), "ordered"));
+  O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[4]), "unavailable"));
+  O_TEST_REQUIRE(nexus_strings_string_equals(ordo_node_state_name_get(order.states[5]), "blocked"));
+
+  groups = ordo_level_group_compute(arena, &graph, &order);
+  O_TEST_REQUIRE(groups.level_count == 3U);
+  O_TEST_REQUIRE(groups.offsets[0] == 0U && groups.offsets[1] == 1U && groups.offsets[2] == 3U && groups.offsets[3] == 4U);
+  o_test_nodes_require(groups.nodes, grouped, 4U, __LINE__);
+
+  set = ordo_ready_set_create(arena, &graph, &order);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &node) && node == 0U);
+  O_TEST_REQUIRE(!ordo_ready_set_take(set, &node) && node == ORDO_NODE_NONE);
+  ordo_ready_set_finish(set, 0U);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &first) && first == 1U);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &second) && second == 2U);
+  ordo_ready_set_finish(set, second);
+  O_TEST_REQUIRE(!ordo_ready_set_take(set, &node));
+  ordo_ready_set_finish(set, first);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &node) && node == 3U);
+  ordo_ready_set_finish(set, 3U);
+  O_TEST_REQUIRE(!ordo_ready_set_take(set, &node));
+  ordo_ready_set_destroy(set);
+
+  /* 1 fails: 3 requires it and is skipped; 2 still runs. */
+  set = ordo_ready_set_create(arena, &graph, &order);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &node) && node == 0U);
+  ordo_ready_set_finish(set, 0U);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &first) && first == 1U);
+  list = ordo_ready_set_fail(set, first);
+  O_TEST_REQUIRE(list.count == 1U && list.nodes[0] == 3U);
+  O_TEST_REQUIRE(ordo_ready_set_take(set, &second) && second == 2U);
+  list = ordo_ready_set_fail(set, second);
+  O_TEST_REQUIRE(list.count == 0U);
+  O_TEST_REQUIRE(!ordo_ready_set_take(set, &node));
+  ordo_ready_set_destroy(set);
+
+  node = 1U;
+  list = ordo_reach_list_compute(arena, ordo_reach_needs(arena, &graph, &node, 1U), graph.node_count);
+  O_TEST_REQUIRE(list.count == 2U && list.nodes[0] == 0U && list.nodes[1] == 1U);
+  list = ordo_reach_list_compute(arena, NULL, 0U);
+  O_TEST_REQUIRE(list.count == 0U);
+}
+
 static void o_test_long_chain(NexusDataArena *arena) {
   const uint32 node_count = 200000U;
   uint32      *priorities;
@@ -971,6 +1040,7 @@ int main(void) {
   o_test_successors_and_levels(&arena);
   o_test_reachability(&arena);
   o_test_long_chain(&arena);
+  o_test_running_and_lists(&arena);
   o_test_random_graphs();
 
 #if NEXUS_DEVELOPER_MODE
