@@ -66,6 +66,8 @@ static boolean o_order_target_is_reachable(const OrdoGraph *graph, const OAdjace
 /*
 Summary: numbers the strongly connected components of the binding edges, by Tarjan's algorithm without recursion.
   component holds one entry per node; returns the number of components.
+  Blaze has its own Tarjan and it is not shared: Ordo depends on Nexus alone, and
+  Blaze's walks the positive entries of a matrix, not adjacency lists.
 */
 static uint32 o_order_components_find(NexusDataArena *scratch, const OrdoGraph *graph, const OAdjacency *outgoing, const boolean *needed,
                                       uint32 *component) {
