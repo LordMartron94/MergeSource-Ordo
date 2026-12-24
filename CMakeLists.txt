@@ -47,3 +47,5 @@ if(BUILD_TESTING)
     add_test(NAME ordo_selection_tests COMMAND ordo_selection_tests)
     set_tests_properties(ordo_selection_tests PROPERTIES TIMEOUT 120)
 endif()
+
+add_subdirectory(extensions/search)

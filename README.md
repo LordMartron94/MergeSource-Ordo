@@ -78,6 +78,26 @@ for each metric. It gives the admissible candidates best first: higher primary, 
 secondary, then lower number. For every candidate it reports the missing traits, the met preferences and the short
 metrics. It needs nothing but an arena.
 
+## Searching assemblies
+
+The `search` Extension ([`ordo_search.h`](./extensions/search/ordo_search.h), CMake target `Ordo::Search`) fills roles
+with your numbered items and finds the best assemblies under a score you compute. You describe the roles, the rules
+that are never broken and the objectives that rank, then ask for batches and tell their measures:
+
+```c
+search = ordo_search_create(&arena, &problem, NULL);
+for (;;) {
+  count = ordo_search_ask(search, batch, BATCH);
+  if (count == 0U) { break; }
+  /* score each assembly of the batch into measures */
+  ordo_search_tell(search, measures);
+}
+results = ordo_search_results_get(&arena, search);
+```
+
+This version tries every assembly, so it takes only problems within `exhaustive_limit`, and no bounds yet.
+[`extensions/search/examples/`](./extensions/search/examples) picks PC parts under a budget.
+
 ## Dependencies and build
 
 On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
