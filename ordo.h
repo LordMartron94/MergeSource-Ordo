@@ -7,7 +7,7 @@ Description:
   run into one deterministic order and says why each other node was left out. Levels and successors
   are derived from that order; reachability is read from the graph alone.
   Apart from that, ordo_solution_compute chooses which of a set of items to take, under constraints
-  between them and ranked wishes.
+  between them and ranked wishes, and ordo_selection_compute ranks a list of candidates by their traits.
 Layer: above Nexus.
 */
 
