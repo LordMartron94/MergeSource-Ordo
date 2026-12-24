@@ -97,8 +97,10 @@ results = ordo_search_results_get(&arena, search);
 
 Problems too large to try fully are searched by climbing from the best found, so stop on your own time limit. Where
 the roles can be filled in at most `exhaustive_limit` ways, every assembly is tried after that and the best is proven.
-This version takes no bounds yet.
-[`extensions/search/examples/`](./extensions/search/examples) picks PC parts under a budget.
+A bound is a value a measure should reach: while none scored meets every bound, the closest are listed with what they
+miss. `ordo_search_measures_update` gives a listed assembly better measures, such as after a slower, closer scoring.
+[`extensions/search/examples/`](./extensions/search/examples) picks PC parts under a budget and fills a team in which
+the listed ones differ.
 
 ## Dependencies and build
 

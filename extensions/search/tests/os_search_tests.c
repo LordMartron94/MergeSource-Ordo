@@ -95,6 +95,7 @@ typedef struct OsTestCase {
   OrdoSearchRole      roles[OS_TEST_ROLES];
   OrdoSearchRule      rules[OS_TEST_RULES];
   OrdoSearchObjective objectives[2];
+  OrdoSearchBound     bounds[2];
   OrdoSearchProblem   problem;
 
   uint32 allowed[OS_TEST_ROLES][OS_TEST_ITEMS];
@@ -158,6 +159,39 @@ static void os_test_case_build(OsTestCase *test, NexusRandomGenerator *generator
   test->problem.measure_count   = 2U;
   test->problem.objectives      = test->objectives;
   test->problem.objective_count = 2U;
+  test->problem.bounds          = test->bounds;
+  test->problem.bound_count     = o_test_random(generator, 3U);
+
+  for (at = 0U; at < test->problem.bound_count; at++) {
+    test->bounds[at].measure = o_test_random(generator, 2U);
+    test->bounds[at].kind    = o_test_random(generator, 2U) == 0U ? OSBK_AT_LEAST : OSBK_AT_MOST;
+    test->bounds[at].value   = (real64)o_test_random(generator, 9U) - 4.0;
+  }
+}
+
+/* Summary: how many bounds the measures miss, and by how much relative to their values. */
+static uint32 os_test_case_missed(const OsTestCase *test, const real64 *measures, real64 *out_shortfall) {
+  uint32 missed = 0U;
+  uint32 at;
+
+  *out_shortfall = 0.0;
+
+  for (at = 0U; at < test->problem.bound_count; at++) {
+    const OrdoSearchBound *bound = &test->bounds[at];
+    real64                 gap   = bound->value - measures[bound->measure];
+    real64                 size  = bound->value < 0.0 ? -bound->value : bound->value;
+
+    if (bound->kind == OSBK_AT_MOST) {
+      gap = -gap;
+    }
+
+    if (gap > 0.0) {
+      missed++;
+      *out_shortfall += size > 0.0 ? gap / size : gap;
+    }
+  }
+
+  return missed;
 }
 
 static void os_test_case_score(const OsTestCase *test, const uint32 *assembly, real64 *out_measures) {
@@ -244,11 +278,26 @@ static uint32 os_test_code(const uint32 *assembly, uint32 places) {
 static boolean os_test_case_above(const OsTestCase *test, const uint32 *assembly, const uint32 *other) {
   real64 mine[2];
   real64 theirs[2];
+  real64 shortfall;
+  real64 other_shortfall;
+  uint32 missed;
+  uint32 other_missed;
   uint32 m;
   uint32 place;
 
   os_test_case_score(test, assembly, mine);
   os_test_case_score(test, other, theirs);
+
+  missed       = os_test_case_missed(test, mine, &shortfall);
+  other_missed = os_test_case_missed(test, theirs, &other_shortfall);
+
+  if (missed != other_missed) {
+    return missed < other_missed ? TRUE : FALSE;
+  }
+
+  if (shortfall < other_shortfall || shortfall > other_shortfall) {
+    return shortfall < other_shortfall ? TRUE : FALSE;
+  }
 
   for (m = 0U; m < 2U; m++) {
     if (mine[m] < theirs[m] || mine[m] > theirs[m]) {
@@ -296,9 +345,10 @@ static uint32 os_test_case_enumerate(const OsTestCase *test, uint32 *out_valid) 
 /* Summary: the results must be, again and again, the best whose items are not listed yet. */
 static void os_test_case_results_check(const OsTestCase *test, const OrdoSearchResults *results, uint32 keep, const uint32 *valid,
                                        uint32 valid_count) {
-  uint8  seen[1U << OS_TEST_ITEMS] = {0};
-  uint32 rank;
-  uint32 i;
+  uint8   seen[1U << OS_TEST_ITEMS] = {0};
+  boolean met                       = FALSE;
+  uint32  rank;
+  uint32  i;
 
   for (rank = 0U; rank < keep; rank++) {
     const uint32 *best = NULL;
@@ -308,6 +358,24 @@ static void os_test_case_results_check(const OsTestCase *test, const OrdoSearchR
 
       if (seen[os_test_items_mask(candidate, test->places)] == 0U && (best == NULL || os_test_case_above(test, candidate, best))) {
         best = candidate;
+      }
+    }
+
+    /* Once the best meets every bound, only those that do are listed. */
+    if (best != NULL) {
+      real64 measures[2];
+      real64 shortfall;
+
+      os_test_case_score(test, best, measures);
+
+      if (os_test_case_missed(test, measures, &shortfall) == 0U) {
+        met = TRUE;
+      } else if (met) {
+        best = NULL;
+      }
+
+      if (rank == 0U) {
+        O_TEST_REQUIRE(results->status == (met ? OSST_FOUND : OSST_CLOSEST));
       }
     }
 
@@ -366,7 +434,7 @@ static void os_test_case_check(NexusDataArena *arena, const OsTestCase *test, co
 
   O_TEST_REQUIRE(asked == valid_count);
   O_TEST_REQUIRE(results.complete);
-  O_TEST_REQUIRE(results.status == (valid_count > 0U ? OSST_FOUND : OSST_IMPOSSIBLE));
+  O_TEST_REQUIRE(valid_count > 0U || results.status == OSST_IMPOSSIBLE);
   os_test_case_results_check(test, &results, settings->keep, valid, valid_count);
 }
 
@@ -1039,6 +1107,236 @@ static void os_test_thresholds_tie(NexusDataArena *arena) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* BOUNDS                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/*
+Summary: a search over one place filled by items 0 .. count - 1, each with two measures, run to
+  its end with the first measure as the objective.
+*/
+static OrdoSearch *os_test_table_search(NexusDataArena *arena, const real64 *table, uint32 count, const OrdoSearchBound *bounds, uint32 bound_count,
+                                        uint32 keep) {
+  OrdoSearchRole     role     = {{NULL, 0U}, 1U};
+  OrdoSearchProblem  problem  = {0};
+  OrdoSearchSettings settings = {0};
+
+  OrdoSearch *search;
+  uint32      batch[8];
+  real64      measures[16];
+  uint32      asked;
+  uint32      i;
+
+  role.allowed.items      = os_test_pool;
+  role.allowed.count      = count;
+  problem.item_count      = count;
+  problem.roles           = &role;
+  problem.role_count      = 1U;
+  problem.measure_count   = 2U;
+  problem.objectives      = &os_test_highest;
+  problem.objective_count = 1U;
+  problem.bounds          = bounds;
+  problem.bound_count     = bound_count;
+  settings.keep           = keep;
+
+  search = ordo_search_create(arena, &problem, &settings);
+
+  for (;;) {
+    asked = ordo_search_ask(search, batch, 8U);
+
+    if (asked == 0U) {
+      break;
+    }
+
+    for (i = 0U; i < asked; i++) {
+      measures[(size_t)i * 2U]        = table[(size_t)batch[i] * 2U];
+      measures[((size_t)i * 2U) + 1U] = table[((size_t)batch[i] * 2U) + 1U];
+    }
+
+    (void)ordo_search_tell(search, measures);
+  }
+
+  return search;
+}
+
+/* Summary: requires the listed items, their status and the bounds each misses. */
+static void os_test_listed_require(NexusDataArena *arena, const OrdoSearch *search, OrdoSearchStatus status, const uint32 *expected, uint32 count,
+                                   const boolean *missed, uint32 bound_count, int line) {
+  OrdoSearchResults results;
+  uint32            i;
+
+  results = ordo_search_results_get(arena, search);
+
+  if (results.status != status || results.count != count) {
+    o_test_failure_report(__FILE__, line, "status or count differs");
+
+    return;
+  }
+
+  o_test_numbers_require(results.assemblies, expected, count, "listed items differ", line);
+
+  for (i = 0U; i < count * bound_count; i++) {
+    if (results.missed[i] != missed[i]) {
+      o_test_failure_report(__FILE__, line, "missed bounds differ");
+
+      return;
+    }
+  }
+}
+
+static const real64 os_test_bound_table[8] = {9.0, 0.0, 1.0, 10.0, 5.0, 12.0, 8.0, 5.0};
+
+static void os_test_met_bounds_alone_are_listed(NexusDataArena *arena) {
+  static const OrdoSearchBound bounds[2] = {{1U, OSBK_AT_LEAST, 10.0}, {0U, OSBK_AT_LEAST, 4.0}};
+  static const uint32          listed[1] = {2U};
+  static const boolean         missed[2] = {FALSE, FALSE};
+
+  OrdoSearch *search = os_test_table_search(arena, os_test_bound_table, 4U, bounds, 2U, 4U);
+
+  os_test_listed_require(arena, search, OSST_FOUND, listed, 1U, missed, 2U, __LINE__);
+}
+
+static void os_test_the_closest_are_listed(NexusDataArena *arena) {
+  static const OrdoSearchBound bounds[2] = {{1U, OSBK_AT_LEAST, 20.0}, {0U, OSBK_AT_LEAST, 6.0}};
+  static const uint32          listed[4] = {3U, 0U, 2U, 1U};
+  static const boolean         missed[8] = {TRUE, FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE};
+
+  /* At most 0 is missed by the value itself: a shortfall relative to 0 would mean nothing. */
+  static const OrdoSearchBound none           = {0U, OSBK_AT_MOST, 0.0};
+  static const uint32          least_first[4] = {1U, 2U, 3U, 0U};
+  static const boolean         all_missed[4]  = {TRUE, TRUE, TRUE, TRUE};
+
+  OrdoSearch *search = os_test_table_search(arena, os_test_bound_table, 4U, bounds, 2U, 4U);
+
+  os_test_listed_require(arena, search, OSST_CLOSEST, listed, 4U, missed, 2U, __LINE__);
+
+  search = os_test_table_search(arena, os_test_bound_table, 4U, &none, 1U, 4U);
+  os_test_listed_require(arena, search, OSST_CLOSEST, least_first, 4U, all_missed, 1U, __LINE__);
+}
+
+static void os_test_an_update_reorders(NexusDataArena *arena) {
+  static const OrdoSearchBound bounds[2] = {{1U, OSBK_AT_LEAST, 20.0}, {0U, OSBK_AT_LEAST, 6.0}};
+  static const uint32          first[1]  = {0U};
+  static const uint32          third[1]  = {2U};
+  static const uint32          never[1]  = {7U};
+
+  static const real64 nearer[2] = {9.0, 19.0};
+  static const real64 enough[2] = {9.0, 25.0};
+  static const real64 better[2] = {10.0, 30.0};
+
+  static const uint32  after_nearer[4]  = {0U, 3U, 2U, 1U};
+  static const boolean nearer_missed[8] = {TRUE, FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE};
+  static const uint32  met_first[1]     = {0U};
+  static const uint32  met_both[2]      = {2U, 0U};
+  static const boolean none_missed[4]   = {FALSE, FALSE, FALSE, FALSE};
+
+  OrdoSearch       *search = os_test_table_search(arena, os_test_bound_table, 4U, bounds, 2U, 4U);
+  OrdoSearchResults results;
+
+  O_TEST_REQUIRE(ordo_search_measures_update(search, first, nearer));
+  os_test_listed_require(arena, search, OSST_CLOSEST, after_nearer, 4U, nearer_missed, 2U, __LINE__);
+
+  /* One that meets every bound drops the others from the list; they can still be updated. */
+  O_TEST_REQUIRE(ordo_search_measures_update(search, first, enough));
+  os_test_listed_require(arena, search, OSST_FOUND, met_first, 1U, none_missed, 2U, __LINE__);
+  O_TEST_REQUIRE(ordo_search_measures_update(search, third, better));
+  os_test_listed_require(arena, search, OSST_FOUND, met_both, 2U, none_missed, 2U, __LINE__);
+
+  results = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.scored == 4U && results.complete);
+  O_TEST_REQUIRE(results.measures[0] == 10.0 && results.measures[1] == 30.0);
+  O_TEST_REQUIRE(!ordo_search_measures_update(search, never, better));
+  os_test_listed_require(arena, search, OSST_FOUND, met_both, 2U, none_missed, 2U, __LINE__);
+}
+
+/* An assembly the search keeps in reserve is not in the results, so nothing changes. */
+static void os_test_only_listed_ones_update(NexusDataArena *arena) {
+  static const uint32  next[1]    = {3U};
+  static const uint32  spare[1]   = {2U};
+  static const real64  low[2]     = {0.0, 0.0};
+  static const boolean unbound[1] = {FALSE};
+
+  OrdoSearch *search    = os_test_table_search(arena, os_test_bound_table, 4U, NULL, 0U, 1U);
+  uint32      listed[1] = {0U};
+
+  O_TEST_REQUIRE(!ordo_search_measures_update(search, spare, low));
+  os_test_listed_require(arena, search, OSST_FOUND, listed, 1U, unbound, 0U, __LINE__);
+
+  /* The listed one falls below the reserve, which takes its place. */
+  listed[0] = 0U;
+  O_TEST_REQUIRE(!ordo_search_measures_update(search, next, low));
+  O_TEST_REQUIRE(ordo_search_measures_update(search, listed, low));
+  listed[0] = 3U;
+  os_test_listed_require(arena, search, OSST_FOUND, listed, 1U, unbound, 0U, __LINE__);
+}
+
+/* Places are given in any order within a role. */
+static void os_test_an_update_reads_roles(NexusDataArena *arena) {
+  static const OrdoSearchRole    role        = {{os_test_pool, 3U}, 2U};
+  static const OrdoSearchProblem problem     = {3U, &role, 1U, NULL, 0U, 1U, &os_test_highest, 1U, NULL, 0U};
+  static const uint32            reversed[2] = {2U, 1U};
+  static const real64            score       = 50.0;
+
+  OrdoSearch *search = ordo_search_create(arena, &problem, NULL);
+
+  O_TEST_REQUIRE(os_test_run(search, os_test_sum_score, 2U, 1U) == 3U);
+  O_TEST_REQUIRE(ordo_search_measures_update(search, reversed, &score));
+  O_TEST_REQUIRE(ordo_search_results_get(arena, search).measures[0] == score);
+}
+
+/* -------------------------------------------------------------------------- */
+/* LISTING                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/* Summary: the listed assemblies of 3 of the items 0 .. 5, the higher sum of numbers first. */
+static void os_test_triples_require(NexusDataArena *arena, uint32 difference, real64 spread, const uint32 *expected, uint32 count, int line) {
+  static const OrdoSearchRole    role    = {{os_test_pool, 6U}, 3U};
+  static const OrdoSearchProblem problem = {6U, &role, 1U, NULL, 0U, 1U, &os_test_highest, 1U, NULL, 0U};
+
+  OrdoSearchSettings settings = {0};
+  OrdoSearchResults  results;
+  OrdoSearch        *search;
+
+  settings.keep       = 4U;
+  settings.difference = difference;
+  settings.spread     = spread;
+  search              = ordo_search_create(arena, &problem, &settings);
+
+  (void)os_test_run(search, os_test_sum_score, 3U, 1U);
+  results = ordo_search_results_get(arena, search);
+
+  if (results.count != count) {
+    o_test_failure_report(__FILE__, line, "count differs");
+
+    return;
+  }
+
+  o_test_numbers_require(results.assemblies, expected, count * 3U, "listed assemblies differ", line);
+}
+
+static void os_test_listed_ones_differ(NexusDataArena *arena) {
+  /* 345; then, by falling sum, each first one that shares at most one item with each above it. */
+  static const uint32 two_apart[12]  = {3U, 4U, 5U, 1U, 2U, 5U, 0U, 2U, 4U, 0U, 1U, 3U};
+  static const uint32 three_apart[6] = {3U, 4U, 5U, 0U, 1U, 2U};
+  static const uint32 one_apart[12]  = {3U, 4U, 5U, 2U, 4U, 5U, 1U, 4U, 5U, 2U, 3U, 5U};
+
+  os_test_triples_require(arena, 1U, 0.0, one_apart, 4U, __LINE__);
+  os_test_triples_require(arena, 2U, 0.0, two_apart, 4U, __LINE__);
+  os_test_triples_require(arena, 3U, 0.0, three_apart, 2U, __LINE__);
+  os_test_triples_require(arena, 4U, 0.0, one_apart, 1U, __LINE__);
+}
+
+/*
+A spread also lists one that holds too few other items but whose measure stands apart. The sums
+of three of 0 .. 5 are 3 to 12 with a variance of 5.25, so 2 standard deviations are 4.58: under
+the 12 of 345 come the best at most 7, then the best at most 2, which there is none of.
+*/
+static void os_test_spread_lists_the_far_apart(NexusDataArena *arena) {
+  static const uint32 expected[6] = {3U, 4U, 5U, 0U, 2U, 5U};
+
+  os_test_triples_require(arena, 4U, 2.0, expected, 2U, __LINE__);
+}
+
+/* -------------------------------------------------------------------------- */
 /* SETTINGS AND STATUSES                                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -1141,6 +1439,46 @@ static void os_test_impossible(NexusDataArena *arena) {
   O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
 }
 
+static void os_test_broken_rules_are_named(NexusDataArena *arena) {
+  static const int32             twos[20] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+  static const OrdoSearchRole    role     = {{os_test_pool, 20U}, 10U};
+  static const OrdoSearchRule    odd[2]   = {{{os_test_pool, 20U}, NULL, 0, ORDO_SEARCH_NO_MAXIMUM}, {{os_test_pool, 20U}, twos, 19, 19}};
+  static const OrdoSearchProblem gives_up = {20U, &role, 1U, odd, 2U, 1U, &os_test_highest, 1U, NULL, 0U};
+
+  static const OrdoSearchRole    pair      = {{os_test_pool, 4U}, 2U};
+  static const OrdoSearchRule    two[2]    = {{{os_test_pool, 4U}, NULL, 0, 2}, {{os_test_pool, 4U}, twos, ORDO_SEARCH_NO_MINIMUM, 3}};
+  static const OrdoSearchProblem one_alone = {4U, &pair, 1U, two, 2U, 1U, &os_test_highest, 1U, NULL, 0U};
+
+  /* Each rule can be met by itself: only together can they not. */
+  static const OrdoSearchRule    apart[2] = {{{os_test_pool, 2U}, NULL, 2, 2}, {{os_test_pool, 2U}, NULL, ORDO_SEARCH_NO_MINIMUM, 1}};
+  static const OrdoSearchProblem together = {4U, &pair, 1U, apart, 2U, 1U, &os_test_highest, 1U, NULL, 0U};
+
+  OrdoSearchSettings settings = {0};
+  OrdoSearchResults  results;
+  OrdoSearch        *search;
+  uint32             batch[10];
+
+  settings.exhaustive_limit = 1U;
+  search                    = ordo_search_create(arena, &gives_up, &settings);
+  results                   = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.status == OSST_NONE_FOUND && results.broken_rule_count == 0U);
+  O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
+  results = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.status == OSST_NONE_FOUND && results.broken_rule_count == 1U);
+  O_TEST_REQUIRE(results.broken_rule_count == 1U && results.broken_rules[0] == 1U);
+
+  search = ordo_search_create(arena, &one_alone, NULL);
+  O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
+  results = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.status == OSST_IMPOSSIBLE && results.broken_rule_count == 1U);
+  O_TEST_REQUIRE(results.broken_rule_count == 1U && results.broken_rules[0] == 1U);
+
+  search = ordo_search_create(arena, &together, NULL);
+  O_TEST_REQUIRE(ordo_search_ask(search, batch, 1U) == 0U);
+  results = ordo_search_results_get(arena, search);
+  O_TEST_REQUIRE(results.status == OSST_IMPOSSIBLE && results.broken_rule_count == 0U);
+}
+
 #if NEXUS_DEVELOPER_MODE
 /* Summary: breaks one precondition of create, chosen by number. */
 static void os_test_create_refusal(NexusDataArena *arena, uint32 which) {
@@ -1218,14 +1556,19 @@ static void os_test_create_refusal(NexusDataArena *arena, uint32 which) {
     goal.threshold     = REAL64_MAX_VAL * 2.0;
     break;
   case 17U:
-    problem.bounds      = &bound;
     problem.bound_count = 1U;
     break;
   case 18U:
-    settings.difference = 2U;
+  case 19U:
+  case 20U:
+    bound.measure       = which == 18U ? 1U : 0U;
+    bound.kind          = which == 19U ? (OrdoSearchBoundKind)2 : OSBK_AT_LEAST;
+    bound.value         = which == 20U ? REAL64_MAX_VAL * 2.0 : 0.0;
+    problem.bounds      = &bound;
+    problem.bound_count = 1U;
     break;
   default:
-    settings.spread = 1.0;
+    settings.spread = -1.0;
     break;
   }
 
@@ -1239,7 +1582,7 @@ static void os_test_programmer_errors(NexusDataArena *arena) {
   static const OrdoSearchProblem problem = {3U, &role, 1U, NULL, 0U, 1U, &os_test_highest, 1U, NULL, 0U};
 
   jmp_buf         recovery_point;
-  const uint32    case_count = 26U; /* 20 of create, then ask, tell and results_get */
+  const uint32    case_count = 32U; /* 22 of create, then ask, tell, results_get and measures_update */
   volatile uint32 refused    = 0U;
   volatile uint32 index;
 
@@ -1248,11 +1591,11 @@ static void os_test_programmer_errors(NexusDataArena *arena) {
     uint32      batch[2]    = {0U, 0U};
     real64      measures[1] = {0.0};
 
-    if (index == 23U || index == 25U) {
+    if (index == 25U || index == 27U) {
       (void)ordo_search_ask(search, batch, 1U);
     }
 
-    if (index == 25U) {
+    if (index == 27U || index == 31U) {
       measures[0] = REAL64_MAX_VAL * 2.0;
     }
 
@@ -1260,23 +1603,35 @@ static void os_test_programmer_errors(NexusDataArena *arena) {
       nexus_program_recovery_arm(&recovery_point);
 
       switch (index) {
-      case 20U:
+      case 22U:
         (void)ordo_search_ask(search, batch, 0U);
         break;
-      case 21U:
+      case 23U:
         (void)ordo_search_tell(search, measures); /* nothing asked */
         break;
-      case 22U:
+      case 24U:
         (void)ordo_search_ask(search, NULL, 1U);
         break;
-      case 23U:
+      case 25U:
         (void)ordo_search_ask(search, batch, 1U); /* not told yet */
         break;
-      case 24U:
+      case 26U:
         (void)ordo_search_results_get(arena, NULL);
         break;
-      case 25U:
+      case 27U:
         (void)ordo_search_tell(search, measures);
+        break;
+      case 28U:
+        (void)ordo_search_measures_update(NULL, batch, measures);
+        break;
+      case 29U:
+        (void)ordo_search_measures_update(search, NULL, measures);
+        break;
+      case 30U:
+        (void)ordo_search_measures_update(search, batch, NULL);
+        break;
+      case 31U:
+        (void)ordo_search_measures_update(search, batch, measures);
         break;
       default:
         os_test_create_refusal(arena, index);
@@ -1312,6 +1667,14 @@ int main(void) {
   os_test_exhaustive_limit(&arena);
   os_test_shared_items_are_listed_once(&arena);
   os_test_impossible(&arena);
+  os_test_broken_rules_are_named(&arena);
+  os_test_met_bounds_alone_are_listed(&arena);
+  os_test_the_closest_are_listed(&arena);
+  os_test_an_update_reorders(&arena);
+  os_test_only_listed_ones_update(&arena);
+  os_test_an_update_reads_roles(&arena);
+  os_test_listed_ones_differ(&arena);
+  os_test_spread_lists_the_far_apart(&arena);
 
 #if NEXUS_DEVELOPER_MODE
   os_test_programmer_errors(&arena);

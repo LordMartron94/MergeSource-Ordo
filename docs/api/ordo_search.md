@@ -34,8 +34,6 @@ has reached, and when that stops finding better it goes on from a disturbed copy
 of all. It asks no assembly twice within its memory of the last 131072 (fewer above 8
 places), so within exhaustive_limit, where it goes on to try every other one, none twice at
 all.
-This version does not take bounds, a difference above 1 or a spread yet.
-ordo_search_measures_update is declared but not defined yet.
 
 **Layer:** an Ordo Extension, above the core.
 
@@ -151,8 +149,9 @@ a value an assembly's measure should reach.
 
 Unlike a rule, a bound can be missed. An assembly that meets every bound ranks above every
 one that does not, and once one is found only such assemblies are listed. When none meets
-every bound, the results are the closest ones, by fewest bounds missed and then smallest total shortfall, each shortfall
-relative to its value (absolute when the value is 0).
+every bound, the results are the closest ones: by fewest bounds missed, then smallest total
+shortfall, each shortfall relative to the size of the bound's value (absolute when that is 0),
+then by the objectives. The climb ranks the same way, so it moves towards meeting them.
 
 ### `OrdoSearchProblem`
 
@@ -185,11 +184,15 @@ typedef struct OrdoSearchSettings {
   A result differs from each one above it by at least this many items: items it holds that
   the other lacks, whatever their roles. So the same items in other roles are listed once.
   Default 1.
+  Results are chosen among the assemblies the search keeps: 4 for each one listed, at least
+  64, the listed ones among them. Fewer than keep may then be listed, though more that differ
+  were scored earlier.
   */
   uint32 difference;
   /*
-  Also listed: one whose value in some measure is at least this many standard deviations (of
-  that measure over the assemblies kept) from that of each one above it. 0: off.
+  Also listed, however few items it differs by: one whose value in some measure is at least
+  this many standard deviations (of that measure over the assemblies kept) from that of each
+  one above it. 0: off.
   */
   real64 spread;
   /*
@@ -235,8 +238,8 @@ programmer errors (assert): a NULL arena or problem, a NULL array with a count a
 no role, a role of 0 places, more than 2147483647 places in all; an item number of item_count
 or more, an item listed twice in a list; measure_count 0, an objective's measure of
 measure_count or more, an unknown direction, a tolerance that is negative or not finite, a
-threshold that is not finite; bounds, a difference above 1 or a spread, which this version
-does not take.
+threshold that is not finite; a bound's measure of measure_count or more, an unknown kind or
+a value that is not finite; a spread that is negative or not finite.
 
 ### `ordo_search_start_add`
 
@@ -302,7 +305,7 @@ ordo_search_tell gives the measures of the assemblies of the last ask.
 
 - `measures` measure_count finite values per assembly, in the order asked
 
-**Returns:** TRUE when the results changed.
+**Returns:** TRUE when other assemblies are listed, or in another order.
 
 **Errors:**
 
@@ -318,14 +321,27 @@ extern boolean ordo_search_measures_update(OrdoSearch *search, const uint32 *ass
 ordo_search_measures_update replaces the measures of an assembly in the results,
 such as after scoring it more thoroughly. Ranking, listing and missed bounds follow.
 
+Every assembly listed since the last ordo_search_tell can be updated, so all those of one
+ordo_search_results_get can be, one after another, even as an update takes some off the
+list; one taken off returns when it ranks high enough again. The new measures are compared
+with those of the others as they stand, which the caller has to keep comparable.
+So an assembly may move up into the list with the measures it was told: to have every listed
+one rescored, read the results again and update those not yet done, until none is left.
+
 **Params:**
 
 - `assembly` places in any order within a role
 - `measures` measure_count finite values
 
-**Returns:** FALSE, changing nothing, when the assembly is not in the results.
+**Returns:**
 
-**Errors:** NULL arguments are programmer errors (assert). scored and complete do not change.
+FALSE, changing nothing, when the assembly has not been listed since the last
+ordo_search_tell.
+
+**Errors:**
+
+a NULL argument or a value that is not finite is a programmer error (asserts). scored
+and complete do not change.
 
 ### `OrdoSearchStatus`
 
@@ -369,8 +385,11 @@ the best assemblies so far.
 - `complete` every assembly that keeps the rules has been scored: the first result is proven
   best (or closest); the others are the best that differ among those kept
 - `scored` assemblies scored so far
-- `broken_rules` for OSST_NONE_FOUND, rules the closest attempts broke; for OSST_IMPOSSIBLE,
-  the rule that cannot be met, if one alone is the reason
+- `broken_rules` numbers in the problem's rules, broken_rule_count of them. For
+  OSST_NONE_FOUND, the rules that stopped the attempts which filled the most places, once an
+  ask has found nothing. For OSST_IMPOSSIBLE, the rule that cannot be met, if one alone is
+  the reason and the least and most its sum can be show it; a rule that only trying rules
+  out is not named. Empty otherwise
 - `short_role` for OSST_IMPOSSIBLE, a role with fewer allowed items than places, else
   ORDO_SEARCH_NONE
 

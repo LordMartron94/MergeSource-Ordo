@@ -20,4 +20,9 @@ if(BUILD_TESTING)
     add_test(NAME ordo_search_parts COMMAND ordo_search_parts)
     set_tests_properties(ordo_search_parts PROPERTIES
         PASS_REGULAR_EXPRESSION "speed 145, proven best: every build was tried\nAM5 eight-core\nAM5 board\ndrive C\ndrive D")
+
+    add_executable(ordo_search_team examples/os_search_team.c)
+    target_link_libraries(ordo_search_team PRIVATE ${ordo_project_options} Ordo::Search)
+    add_test(NAME ordo_search_team COMMAND ordo_search_team)
+    set_tests_properties(ordo_search_team PROPERTIES PASS_REGULAR_EXPRESSION "5 teams, each one survives")
 endif()
