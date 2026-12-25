@@ -1,12 +1,12 @@
 {
   "depends": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--depends", "ordo"]},
   "operations": {
-    "build": {"command": ["make", "-C", "../../..", "build"], "outputs": ["../../../build/Debug/lib"]},
-    "test": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--all"]},
-    "test-affected": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--list"],
-                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "run"]}},
-    "check": {"command": ["make", "-C", "../../..", "check", "CHECK_REPOSITORIES=ordo"]},
-    "test-sanitize": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--sanitize", "--list"],
-                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--sanitize", "run"]}}
+    "build": {"command": ["make", "-C", "../../..", "build", "JOBS=4"], "outputs": ["../../../build/Debug/lib"]},
+    "test": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--all", "--jobs", "4"]},
+    "test-affected": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--jobs", "4", "--list"],
+                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--jobs", "4", "run"]}},
+    "check": {"command": ["make", "-C", "../../..", "check", "JOBS=4", "CHECK_REPOSITORIES=ordo"]},
+    "test-sanitize": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--sanitize", "--jobs", "4", "--list"],
+                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "ordo", "--sanitize", "--jobs", "4", "run"]}}
   }
 }
