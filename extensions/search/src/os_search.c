@@ -530,8 +530,8 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   }
 
   /* Checked in every build: going on would answer a different question than the one asked. */
-  NEXUS_PROGRAM_PRECONDITION(chosen.spread >= 0.0 && os_search_is_finite(chosen.spread), "search_create: spread is negative or not finite");
-  NEXUS_PROGRAM_PRECONDITION(problem->measure_count > 0U, "search_create: there is no measure");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.spread >= 0.0 && os_search_is_finite(chosen.spread), "search_create: spread is negative or not finite");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(problem->measure_count > 0U, "search_create: there is no measure");
 
   search                = (OrdoSearch *)os_search_allocate(arena, 1U, NEXUS_SIZEOF(OrdoSearch));
   search->arena         = arena;

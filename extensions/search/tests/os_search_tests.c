@@ -1479,7 +1479,6 @@ static void os_test_broken_rules_are_named(NexusDataArena *arena) {
   O_TEST_REQUIRE(results.status == OSST_IMPOSSIBLE && results.broken_rule_count == 0U);
 }
 
-#if NEXUS_DEVELOPER_MODE
 /* Summary: breaks one precondition of create, chosen by number. */
 static void os_test_create_refusal(NexusDataArena *arena, uint32 which) {
   static const uint32 twice[2] = {1U, 1U};
@@ -1575,6 +1574,28 @@ static void os_test_create_refusal(NexusDataArena *arena, uint32 which) {
   (void)ordo_search_create(arena, &problem, &settings);
 }
 
+/* What would answer another question than the one asked is refused by every build, not by Debug ones alone. */
+static void os_test_every_build_refuses(NexusDataArena *arena) {
+  static const uint32 cases[2] = {11U, 21U}; /* no measure, a negative spread */
+
+  jmp_buf         recovery_point;
+  volatile uint32 refused = 0U;
+  volatile uint32 index;
+
+  for (index = 0U; index < 2U; index += 1U) {
+    if (setjmp(recovery_point) == 0) {
+      nexus_program_recovery_arm(&recovery_point);
+      os_test_create_refusal(arena, cases[index]);
+      nexus_program_recovery_disarm();
+    } else {
+      refused += 1U;
+    }
+  }
+
+  O_TEST_REQUIRE(refused == 2U);
+}
+
+#if NEXUS_DEVELOPER_MODE
 static void os_test_programmer_errors(NexusDataArena *arena) {
   /* Each case is one broken precondition; control must come back through the recovery point. */
 
@@ -1675,6 +1696,8 @@ int main(void) {
   os_test_an_update_reads_roles(&arena);
   os_test_listed_ones_differ(&arena);
   os_test_spread_lists_the_far_apart(&arena);
+
+  os_test_every_build_refuses(&arena);
 
 #if NEXUS_DEVELOPER_MODE
   os_test_programmer_errors(&arena);
