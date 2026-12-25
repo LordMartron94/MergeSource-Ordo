@@ -181,19 +181,6 @@ struct OrdoSearch {
 /* PROBLEM                                                                     */
 /* -------------------------------------------------------------------------- */
 
-static boolean os_search_is_finite(real64 value) {
-  return value >= -REAL64_MAX_VAL && value <= REAL64_MAX_VAL ? TRUE : FALSE;
-}
-
-static void *os_search_allocate(NexusDataArena *arena, uint_large count, uint_large size) {
-  void *memory;
-
-  memory = nexus_data_arena_allocate(arena, count * size);
-  nexus_memory_bytes_clear(memory, count * size);
-
-  return memory;
-}
-
 /* Summary: asserts that no item of the list is out of range or listed twice. */
 static void os_search_list_check(uint8 *marks, const uint32 *items, uint32 count, uint32 item_count) {
   uint32 i;
@@ -220,8 +207,8 @@ static void os_search_roles_copy(OrdoSearch *search, NexusDataArena *arena, cons
   NEXUS_PROGRAM_PRECONDITION(problem->roles != NULL && problem->role_count > 0U, "search_create: there is no role");
 
   nexus_random_generator_initialize_splitmix64(&generator, seed);
-  search->roles   = (OsRole *)os_search_allocate(arena, problem->role_count, NEXUS_SIZEOF(OsRole));
-  search->allowed = (boolean *)os_search_allocate(arena, (uint_large)problem->role_count * search->item_count, NEXUS_SIZEOF(boolean));
+  search->roles   = (OsRole *)nexus_data_arena_allocate(arena, (uint_large)problem->role_count * NEXUS_SIZEOF(OsRole));
+  search->allowed = (boolean *)nexus_data_arena_allocate(arena, (uint_large)problem->role_count * search->item_count * NEXUS_SIZEOF(boolean));
 
   for (role_at = 0U; role_at < problem->role_count; role_at++) {
     const OrdoSearchRole *given = &problem->roles[role_at];
@@ -235,7 +222,7 @@ static void os_search_roles_copy(OrdoSearch *search, NexusDataArena *arena, cons
     role->item_count = given->allowed.count;
     role->count      = given->count;
     role->first      = (uint32)places;
-    role->items      = (uint32 *)os_search_allocate(arena, role->item_count, NEXUS_SIZEOF(uint32));
+    role->items      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)role->item_count * NEXUS_SIZEOF(uint32));
     nexus_memory_bytes_copy(given->allowed.items, role->items, (uint_large)role->item_count * NEXUS_SIZEOF(uint32));
 
     error = nexus_data_shuffle(role->items, NEXUS_SIZEOF(uint32), role->item_count, &generator);
@@ -258,7 +245,7 @@ static void os_search_roles_copy(OrdoSearch *search, NexusDataArena *arena, cons
 
   search->role_count  = problem->role_count;
   search->place_count = (uint32)places;
-  search->place_roles = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
+  search->place_roles = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
 
   for (role_at = 0U; role_at < search->role_count; role_at++) {
     for (i = 0U; i < search->roles[role_at].count; i++) {
@@ -274,8 +261,8 @@ static void os_search_rules_copy(OrdoSearch *search, NexusDataArena *arena, cons
   NEXUS_PROGRAM_PRECONDITION(problem->rules != NULL || problem->rule_count == 0U, "search_create: rules is NULL");
 
   search->rule_count = problem->rule_count;
-  search->rules      = (OsRule *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(OsRule));
-  search->weights    = (int32 *)os_search_allocate(arena, (uint_large)search->item_count * search->rule_count, NEXUS_SIZEOF(int32));
+  search->rules      = (OsRule *)nexus_data_arena_allocate(arena, (uint_large)search->rule_count * NEXUS_SIZEOF(OsRule));
+  search->weights    = (int32 *)nexus_data_arena_allocate(arena, (uint_large)search->item_count * search->rule_count * NEXUS_SIZEOF(int32));
 
   for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
     const OrdoSearchRule *given = &problem->rules[rule_at];
@@ -339,7 +326,7 @@ static void os_search_unmet_find(OrdoSearch *search, NexusDataArena *arena) {
     return;
   }
 
-  weights = (int32 *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(int32));
+  weights = (int32 *)nexus_data_arena_allocate(arena, (uint_large)search->item_count * NEXUS_SIZEOF(int32));
 
   for (rule_at = 0U; rule_at < search->rule_count; rule_at++) {
     int64 least = 0;
@@ -388,7 +375,7 @@ static void os_search_objectives_copy(OrdoSearch *search, NexusDataArena *arena,
   NEXUS_PROGRAM_PRECONDITION(problem->objectives != NULL || problem->objective_count == 0U, "search_create: objectives is NULL");
 
   search->objective_count = problem->objective_count;
-  search->objectives      = (OsObjective *)os_search_allocate(arena, search->objective_count, NEXUS_SIZEOF(OsObjective));
+  search->objectives      = (OsObjective *)nexus_data_arena_allocate(arena, (uint_large)search->objective_count * NEXUS_SIZEOF(OsObjective));
 
   for (objective_at = 0U; objective_at < search->objective_count; objective_at++) {
     const OrdoSearchObjective *given     = &problem->objectives[objective_at];
@@ -396,9 +383,9 @@ static void os_search_objectives_copy(OrdoSearch *search, NexusDataArena *arena,
 
     NEXUS_PROGRAM_PRECONDITION(given->measure < search->measure_count, "search_create: an objective's measure is out of range");
     NEXUS_PROGRAM_PRECONDITION(given->direction == OSD_HIGHER || given->direction == OSD_LOWER, "search_create: unknown direction");
-    NEXUS_PROGRAM_PRECONDITION(given->tolerance >= 0.0 && os_search_is_finite(given->tolerance),
+    NEXUS_PROGRAM_PRECONDITION(given->tolerance >= 0.0 && nexus_real64_is_finite(given->tolerance),
                                "search_create: a tolerance is negative or not finite");
-    NEXUS_PROGRAM_PRECONDITION(!given->has_threshold || os_search_is_finite(given->threshold), "search_create: a threshold is not finite");
+    NEXUS_PROGRAM_PRECONDITION(!given->has_threshold || nexus_real64_is_finite(given->threshold), "search_create: a threshold is not finite");
 
     objective->measure       = given->measure;
     objective->lower         = given->direction == OSD_LOWER ? TRUE : FALSE;
@@ -414,7 +401,7 @@ static void os_search_bounds_copy(OrdoSearch *search, NexusDataArena *arena, con
   NEXUS_PROGRAM_PRECONDITION(problem->bounds != NULL || problem->bound_count == 0U, "search_create: bounds is NULL");
 
   search->bound_count = problem->bound_count;
-  search->bounds      = (OsBound *)os_search_allocate(arena, search->bound_count, NEXUS_SIZEOF(OsBound));
+  search->bounds      = (OsBound *)nexus_data_arena_allocate(arena, (uint_large)search->bound_count * NEXUS_SIZEOF(OsBound));
 
   for (bound_at = 0U; bound_at < search->bound_count; bound_at++) {
     const OrdoSearchBound *given = &problem->bounds[bound_at];
@@ -422,7 +409,7 @@ static void os_search_bounds_copy(OrdoSearch *search, NexusDataArena *arena, con
 
     NEXUS_PROGRAM_PRECONDITION(given->measure < search->measure_count, "search_create: a bound's measure is out of range");
     NEXUS_PROGRAM_PRECONDITION(given->kind == OSBK_AT_LEAST || given->kind == OSBK_AT_MOST, "search_create: unknown kind of bound");
-    NEXUS_PROGRAM_PRECONDITION(os_search_is_finite(given->value), "search_create: a bound is not finite");
+    NEXUS_PROGRAM_PRECONDITION(nexus_real64_is_finite(given->value), "search_create: a bound is not finite");
 
     bound->measure = given->measure;
     bound->at_most = given->kind == OSBK_AT_MOST ? TRUE : FALSE;
@@ -480,9 +467,9 @@ static boolean os_search_ways_within(const OrdoSearch *search, uint64 limit, uin
 }
 
 static void os_search_partial_create(const OrdoSearch *search, NexusDataArena *arena, OsPartial *partial) {
-  partial->filled = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  partial->sums   = (int64 *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(int64));
-  partial->used   = (boolean *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(boolean));
+  partial->filled = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  partial->sums   = (int64 *)nexus_data_arena_allocate(arena, (uint_large)search->rule_count * NEXUS_SIZEOF(int64));
+  partial->used   = (boolean *)nexus_data_arena_allocate(arena, (uint_large)search->item_count * NEXUS_SIZEOF(boolean));
 }
 
 /* Summary: room to remember the assemblies asked, no more than there are. */
@@ -512,8 +499,8 @@ static void os_search_seen_create(OrdoSearch *search, NexusDataArena *arena, uin
 
   search->seen_mask       = slots - 1U;
   search->seen_capacity   = capacity;
-  search->seen_table      = (uint32 *)os_search_allocate(arena, slots, NEXUS_SIZEOF(uint32));
-  search->seen_assemblies = (uint32 *)os_search_allocate(arena, (uint_large)capacity * search->place_count, NEXUS_SIZEOF(uint32));
+  search->seen_table      = (uint32 *)nexus_data_arena_allocate(arena, slots * NEXUS_SIZEOF(uint32));
+  search->seen_assemblies = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)capacity * search->place_count * NEXUS_SIZEOF(uint32));
 }
 
 OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *problem, const OrdoSearchSettings *settings) {
@@ -530,10 +517,10 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   }
 
   /* Checked in every build: going on would answer a different question than the one asked. */
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.spread >= 0.0 && os_search_is_finite(chosen.spread), "search_create: spread is negative or not finite");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(chosen.spread >= 0.0 && nexus_real64_is_finite(chosen.spread), "search_create: spread is negative or not finite");
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(problem->measure_count > 0U, "search_create: there is no measure");
 
-  search                = (OrdoSearch *)os_search_allocate(arena, 1U, NEXUS_SIZEOF(OrdoSearch));
+  search                = (OrdoSearch *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(OrdoSearch));
   search->arena         = arena;
   search->item_count    = problem->item_count;
   search->measure_count = problem->measure_count;
@@ -542,14 +529,14 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   search->difference    = chosen.difference > 0U ? chosen.difference : 1U;
   search->spread        = chosen.spread;
   search->random        = chosen.seed ^ OS_SEARCH_CLIMB_STREAM;
-  search->marks         = (uint8 *)os_search_allocate(arena, search->item_count, NEXUS_SIZEOF(uint8));
+  search->marks         = (uint8 *)nexus_data_arena_allocate(arena, (uint_large)search->item_count * NEXUS_SIZEOF(uint8));
 
   os_search_roles_copy(search, arena, problem, chosen.seed);
   os_search_rules_copy(search, arena, problem);
   os_search_objectives_copy(search, arena, problem);
   os_search_bounds_copy(search, arena, problem);
   os_search_unmet_find(search, arena);
-  search->blocked = (boolean *)os_search_allocate(arena, search->rule_count, NEXUS_SIZEOF(boolean));
+  search->blocked = (boolean *)nexus_data_arena_allocate(arena, (uint_large)search->rule_count * NEXUS_SIZEOF(boolean));
 
   search->enumerate = os_search_ways_within(search, chosen.exhaustive_limit > 0U ? chosen.exhaustive_limit : OS_SEARCH_EXHAUSTIVE_DEFAULT, &ways);
   search->exhausted = search->short_role != ORDO_SEARCH_NONE ? TRUE : FALSE;
@@ -558,29 +545,29 @@ OrdoSearch *ordo_search_create(NexusDataArena *arena, const OrdoSearchProblem *p
   os_search_partial_create(search, arena, &search->fill);
   os_search_seen_create(search, arena, ways);
 
-  search->cursors    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->walk_ready = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->holes      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->offsets    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->tries      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->built      = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->current    = (uint32 *)os_search_allocate(arena, search->place_count, NEXUS_SIZEOF(uint32));
-  search->batch      = (uint32 *)os_search_allocate(arena, (uint_large)OS_SEARCH_BATCH_MAX * search->place_count, NEXUS_SIZEOF(uint32));
+  search->cursors    = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->walk_ready = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->holes      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->offsets    = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->tries      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->built      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->current    = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
+  search->batch      = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)OS_SEARCH_BATCH_MAX * search->place_count * NEXUS_SIZEOF(uint32));
 
-  search->current_measures = (real64 *)os_search_allocate(arena, search->measure_count, NEXUS_SIZEOF(real64));
+  search->current_measures = (real64 *)nexus_data_arena_allocate(arena, (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
 
   search->kept_capacity = search->keep < OS_SEARCH_RESERVE_MIN / OS_SEARCH_RESERVE ? OS_SEARCH_RESERVE_MIN : search->keep * OS_SEARCH_RESERVE;
   search->kept_free     = search->kept_capacity;
   slots                 = (uint_large)search->kept_capacity + 1U;
 
-  search->kept_order      = (uint32 *)os_search_allocate(arena, slots, NEXUS_SIZEOF(uint32));
-  search->kept_assemblies = (uint32 *)os_search_allocate(arena, slots * search->place_count, NEXUS_SIZEOF(uint32));
-  search->kept_measures   = (real64 *)os_search_allocate(arena, slots * search->measure_count, NEXUS_SIZEOF(real64));
-  search->kept_listed     = (boolean *)os_search_allocate(arena, slots, NEXUS_SIZEOF(boolean));
-  search->kept_updatable  = (boolean *)os_search_allocate(arena, slots, NEXUS_SIZEOF(boolean));
-  search->variances       = (real64 *)os_search_allocate(arena, search->measure_count, NEXUS_SIZEOF(real64));
-  search->listed          = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
-  search->listed_before   = (uint32 *)os_search_allocate(arena, search->keep, NEXUS_SIZEOF(uint32));
+  search->kept_order      = (uint32 *)nexus_data_arena_allocate(arena, slots * NEXUS_SIZEOF(uint32));
+  search->kept_assemblies = (uint32 *)nexus_data_arena_allocate(arena, slots * search->place_count * NEXUS_SIZEOF(uint32));
+  search->kept_measures   = (real64 *)nexus_data_arena_allocate(arena, slots * search->measure_count * NEXUS_SIZEOF(real64));
+  search->kept_listed     = (boolean *)nexus_data_arena_allocate(arena, slots * NEXUS_SIZEOF(boolean));
+  search->kept_updatable  = (boolean *)nexus_data_arena_allocate(arena, slots * NEXUS_SIZEOF(boolean));
+  search->variances       = (real64 *)nexus_data_arena_allocate(arena, (uint_large)search->measure_count * NEXUS_SIZEOF(real64));
+  search->listed          = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->keep * NEXUS_SIZEOF(uint32));
+  search->listed_before   = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)search->keep * NEXUS_SIZEOF(uint32));
 
   return search;
 }
@@ -1179,8 +1166,8 @@ boolean ordo_search_start_add(OrdoSearch *search, const uint32 *assembly) {
     return FALSE;
   }
 
-  start           = (OsStart *)os_search_allocate(search->arena, 1U, NEXUS_SIZEOF(OsStart));
-  start->assembly = (uint32 *)os_search_allocate(search->arena, search->place_count, NEXUS_SIZEOF(uint32));
+  start           = (OsStart *)nexus_data_arena_allocate(search->arena, NEXUS_SIZEOF(OsStart));
+  start->assembly = (uint32 *)nexus_data_arena_allocate(search->arena, (uint_large)search->place_count * NEXUS_SIZEOF(uint32));
   os_search_assembly_write(search, fill->filled, start->assembly);
 
   if (search->first_start == NULL) {
@@ -1537,7 +1524,7 @@ boolean ordo_search_measures_update(OrdoSearch *search, const uint32 *assembly, 
   NEXUS_PROGRAM_PRECONDITION(measures != NULL, "search_measures_update: measures is NULL");
 
   for (m = 0U; m < search->measure_count; m++) {
-    NEXUS_PROGRAM_PRECONDITION(os_search_is_finite(measures[m]), "search_measures_update: a measure is not finite");
+    NEXUS_PROGRAM_PRECONDITION(nexus_real64_is_finite(measures[m]), "search_measures_update: a measure is not finite");
   }
 
   os_search_assembly_write(search, assembly, search->built);
@@ -1573,7 +1560,7 @@ boolean ordo_search_tell(OrdoSearch *search, const real64 *measures) {
     const real64 *mine = &measures[(uint_large)i * search->measure_count];
 
     for (m = 0U; m < search->measure_count; m++) {
-      NEXUS_PROGRAM_PRECONDITION(os_search_is_finite(mine[m]), "search_tell: a measure is not finite");
+      NEXUS_PROGRAM_PRECONDITION(nexus_real64_is_finite(mine[m]), "search_tell: a measure is not finite");
     }
 
     if (os_search_offer(search, &search->batch[(uint_large)i * search->place_count], mine)) {

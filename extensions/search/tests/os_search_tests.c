@@ -818,8 +818,7 @@ static void os_test_climb_then_every_other(NexusDataArena *arena) {
   test.problem.rule_count = 0U;
   valid                   = OS_TEST_MID_WAYS;
   taken                   = (uint8 *)nexus_data_arena_allocate(arena, OS_TEST_MID_CODES);
-  nexus_memory_bytes_clear(taken, OS_TEST_MID_CODES);
-  search = ordo_search_create(arena, &test.problem, NULL);
+  search                  = ordo_search_create(arena, &test.problem, NULL);
 
   for (;;) {
     count = ordo_search_ask(search, batch, 64U);
