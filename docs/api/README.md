@@ -9,4 +9,4 @@ python3 docs/api/serve.py
 ```
 
 - [ordo.h](ordo.md): Ordo orders graphs and solves choices. Nodes and items are numbers; their meaning stays with the caller.
-- [extensions/search/ordo_search.h](ordo_search.md): Ordo::Search fills roles with numbered items and finds the best assemblies under a score the caller computes. No callbacks and no threads.
+- [extensions/search/ordo_search.h](ordo_search.md): Ordo::Search finds the best assemblies of numbered items under a score the caller computes.

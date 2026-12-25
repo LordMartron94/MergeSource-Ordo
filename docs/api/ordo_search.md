@@ -2,9 +2,9 @@
 
 Generated from the public headers; do not edit.
 
-Ordo::Search fills roles with numbered items and finds the best assemblies under a
-score the caller computes. No callbacks and no threads.
+Ordo::Search finds the best assemblies of numbered items under a score the caller computes.
 
+It fills roles with those items, with no callbacks and no threads.
 An assembly is one filled set of places. The caller describes roles (how many places, which
 items may fill them), fixed rules that are never broken, the measures it will compute for an
 assembly and how they rank. The search then hands out batches of assemblies with
@@ -318,9 +318,9 @@ error (asserts).
 extern boolean ordo_search_measures_update(OrdoSearch *search, const uint32 *assembly, const real64 *measures);
 ```
 
-ordo_search_measures_update replaces the measures of an assembly in the results,
-such as after scoring it more thoroughly. Ranking, listing and missed bounds follow.
+ordo_search_measures_update replaces the measures of an assembly in the results.
 
+Such as after scoring it more thoroughly. Ranking, listing and missed bounds follow.
 Every assembly listed since the last ordo_search_tell can be updated, so all those of one
 ordo_search_results_get can be, one after another, even as an update takes some off the
 list; one taken off returns when it ranks high enough again. The new measures are compared
