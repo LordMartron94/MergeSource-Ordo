@@ -294,19 +294,6 @@ static void os_search_rules_copy(OrdoSearch *search, NexusDataArena *arena, cons
   }
 }
 
-static int32 os_search_weight_compare(const void *left, const void *right, void *user_data) {
-  int32 a = *(const int32 *)left;
-  int32 b = *(const int32 *)right;
-
-  (void)user_data;
-
-  if (a == b) {
-    return 0;
-  }
-
-  return a < b ? -1 : 1;
-}
-
 /*
 Summary: finds the rules that the roles' allowed items cannot meet: the least and the most their
   sum can be, taking each role's places on its own, lies outside the range.
@@ -340,7 +327,7 @@ static void os_search_unmet_find(OrdoSearch *search, NexusDataArena *arena) {
       }
 
       sorted = nexus_data_array_view_create(weights, NEXUS_SIZEOF(int32), role->item_count);
-      nexus_data_array_sort(&sorted, os_search_weight_compare, NULL);
+      nexus_data_array_sort(&sorted, nexus_data_int32_compare, NULL);
 
       for (i = 0U; i < role->count; i++) {
         least += weights[i];
@@ -768,19 +755,6 @@ static boolean os_search_walk_advance(OrdoSearch *search) {
 /* ASKING                                                                      */
 /* -------------------------------------------------------------------------- */
 
-static int32 os_search_item_compare(const void *left, const void *right, void *user_data) {
-  uint32 a = *(const uint32 *)left;
-  uint32 b = *(const uint32 *)right;
-
-  (void)user_data;
-
-  if (a == b) {
-    return 0;
-  }
-
-  return a < b ? -1 : 1;
-}
-
 /* Summary: writes the places with the numbers of each role ascending. */
 static void os_search_assembly_write(const OrdoSearch *search, const uint32 *places_filled, uint32 *out_assembly) {
   uint32 role_at;
@@ -791,7 +765,7 @@ static void os_search_assembly_write(const OrdoSearch *search, const uint32 *pla
     NexusDataArray places;
 
     places = nexus_data_array_view_create(&out_assembly[search->roles[role_at].first], NEXUS_SIZEOF(uint32), search->roles[role_at].count);
-    nexus_data_array_sort(&places, os_search_item_compare, NULL);
+    nexus_data_array_sort(&places, nexus_data_uint32_compare, NULL);
   }
 }
 
